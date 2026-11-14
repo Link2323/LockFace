@@ -3,6 +3,7 @@
 #include "../../credential_provider/resource.h"
 #include "../../credential_provider/waiting_prompt_policy.h"
 #include "../../credential_provider/input_trigger_policy.h"
+#include "../../common/ui_language.h"
 #include <thread>
 #include <iostream>
 #include <atomic>
@@ -102,6 +103,7 @@ struct TileEvents final : ICredentialProviderCredentialEvents {
     ULONG refs = 1;
     DWORD owner = GetCurrentThreadId();
     int strings = 0, fields = 0;
+    std::wstring lastText;
     std::function<void(ICredentialProviderCredential*)> onString;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         *out = nullptr;
@@ -114,6 +116,7 @@ struct TileEvents final : ICredentialProviderCredentialEvents {
         Check(GetCurrentThreadId() == owner, "all tile callbacks stay on advising STA");
         ++strings;
         const std::wstring before(text);
+        lastText = before;
         if (onString) onString(c);
         Check(before == text, "notification text survives reentrant UnAdvise");
         return S_OK;
@@ -275,6 +278,33 @@ static void DispatchAndReentry() {
     tile->onString = {};
     Check(tile->refs == 1 && provider->refs == 1, "provider destruction releases both event sinks");
     std::cout << "PASS STA dispatch, stale epochs, reentry and release during notification\n";
+}
+
+static void CameraInterruptionPresentation() {
+    auto credential = Make<LockFaceCredential>();
+    auto tile = Make<TileEvents>();
+    credential->Advise(tile.Get());
+    const auto generation = Access::Arm(*credential.Get());
+    const std::wstring reason = L"摄像头画面已中断，请检查连接后重试";
+    Access::Publish(*credential.Get(), generation, Access::Kind::Status, reason);
+    Pump();
+    Check(Access::GetState(*credential.Get()) == State::Authenticating &&
+          tile->lastText == facelogin::ui::Text(reason),
+          "camera interruption updates the actual tile immediately in the selected language");
+    Access::Publish(*credential.Get(), generation, Access::Kind::Response, L"AUTH_ERROR:" + reason);
+    Pump();
+    Check(Access::GetState(*credential.Get()) == State::Error &&
+          tile->lastText == facelogin::ui::Text(reason),
+          "camera interruption remains a retryable terminal error with its specific reason");
+    Access::Publish(*credential.Get(), generation, Access::Kind::Status, L"正在识别...");
+    Pump();
+    Check(tile->lastText == facelogin::ui::Text(reason),
+          "a late recognition status cannot overwrite the camera failure");
+    Check(std::wstring(facelogin::ui::English(reason.c_str())) ==
+          L"Camera feed interrupted. Check the connection and retry",
+          "camera failure has an English lock-screen translation");
+    credential->UnAdvise();
+    std::cout << "PASS camera interruption status, terminal presentation and stale-status guard\n";
 }
 
 // An isolated pipe exercises the real auth worker without touching the service.
@@ -466,6 +496,7 @@ int main() {
     MouseSelectionCancellation();
     PublicationTeardownInterleavings();
     DispatchAndReentry();
+    CameraInterruptionPresentation();
     RealWorker(false);
     RealWorker(true);
     RealWorker(false, true);

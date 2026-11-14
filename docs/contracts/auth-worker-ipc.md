@@ -54,6 +54,8 @@ struct MessageHeader {
 
 ## Payload 编码
 
+运行期源帧在首次成功采集后持续 200ms 无递增序号时，pipeline 通过既有 `Status` 推送“摄像头画面已中断，请检查连接后重试”，再以同文案的 `AuthFailed` 结束；父服务沿既有状态/错误通道转发给 CP。旧帧、倒退序号和取帧失败均不刷新看门狗，预热和曝光纠正同样受保护。该快失败不新增消息类型或字段；取消和全局截止时间保持优先级。
+
 字符串编码为 `uint32_t charCount`，随后是恰好 `charCount` 个 UTF-16LE `wchar_t`；不带 NUL。通用字符串上限为 2048 个字符，解码后必须正好耗尽 payload。
 
 `Init` 的 `WorkerConfig` 顺序固定为：

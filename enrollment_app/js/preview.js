@@ -1,6 +1,7 @@
 // Cam-screen live preview: frame polling, canvas painting and the preview
 // lifecycle. All state is private to this module — other modules drive it
-// through the returned controller only. deps: {host, showBanner, beginPreviewStatus}.
+// through the returned controller only. deps: {host, showBanner,
+// beginPreviewStatus, canReconnect, now?}.
 function createPreview(deps) {
   var H = deps.host;
   var showBanner = deps.showBanner;
@@ -13,6 +14,90 @@ function createPreview(deps) {
   var camReady = false;
   var consentGranted = false;
   var generation = 0, loadingTimer = 0;
+  var healthTimer = 0, reconnectTimer = 0;
+  var failed = false, paused = false, reconnecting = false;
+  var lastTransportAt = 0, lastDecodedAt = 0, lastHealthAt = 0, decoding = false;
+  var errorKind = '';
+  var now = deps.now || function() {
+    return window.performance ? window.performance.now() : Date.now();
+  };
+  var canReconnect = deps.canReconnect || function() { return true; };
+  var staleAfterMs = 200;
+  var startupTimeoutMs = 5000;
+  var healthIntervalMs = 100;
+  var previewStatus = null;
+
+  function hideError() {
+    failed = false;
+    document.getElementById('preview-error').hidden = true;
+  }
+
+  function showError(startFailed) {
+    var kind = startFailed ? 'preview_unavailable' : 'preview_interrupted';
+    if (!failed || errorKind !== kind) {
+      document.getElementById('preview-error-title').textContent = lfT(kind);
+      document.getElementById('preview-error-hint').textContent = lfT('preview_reconnect_hint');
+      errorKind = kind;
+      if (previewStatus) {
+        if (startFailed) previewStatus.failed();
+        else if (previewStatus.interrupted) previewStatus.interrupted();
+      }
+    }
+    failed = true;
+    clearTimeout(loadingTimer);
+    document.getElementById('cam-loading').style.display = 'none';
+    var button = document.getElementById('btn-preview-reconnect');
+    button.textContent = lfT('preview_reconnect');
+    button.disabled = !canReconnect();
+    document.getElementById('preview-error').hidden = false;
+  }
+
+  // JPEG/version equality says nothing about source freshness: a stationary
+  // scene may encode identically. Query only small local host metadata here;
+  // no service IPC or camera lifecycle operation runs from this watchdog.
+  function checkHealth(expected) {
+    if (!viewing || generation !== expected) return;
+    var timeoutMs = camReady ? staleAfterMs : startupTimeoutMs;
+    if (!reconnecting) {
+      try {
+        var health = JSON.parse(H.GetPreviewHealth());
+        if (typeof health.running !== 'boolean' ||
+            (health.running && (typeof health.frameAgeMs !== 'number' ||
+             !isFinite(health.frameAgeMs) || health.frameAgeMs < 0))) {
+          throw new Error('Invalid preview health');
+        }
+        // WebView2 can suspend all JS timers while hidden. On return, allow
+        // decoding/transport to run again; native source age still detects an
+        // actual stalled camera immediately, without inheriting hidden time.
+        if (now() - lastHealthAt > startupTimeoutMs) {
+          lastTransportAt = lastDecodedAt = now();
+        }
+        paused = !health.running && health.paused === true;
+        if (paused) {
+          // Minimize/session lock deliberately releases the camera. Its native
+          // restart resets the source age; never offer reconnection while off.
+          hideError();
+          lastTransportAt = lastDecodedAt = now();
+        } else if (!health.running) {
+          // A native resume can fail after lock/minimize. Once that pause has
+          // ended, an off camera needs an action rather than quiet waiting.
+          showError(true);
+        } else if (health.frameAgeMs >= (health.hasFrame === false ? startupTimeoutMs : timeoutMs) ||
+                   now() - lastTransportAt >= timeoutMs ||
+                   ((!camReady || decoding) && now() - lastDecodedAt >= timeoutMs)) {
+          showError(false);
+        } else if (camReady) {
+          if (failed && previewStatus) previewStatus.ready();
+          hideError();
+        }
+        lastHealthAt = now();
+      } catch(e) {
+        // Even a failed health bridge must eventually become visible.
+        if (now() - lastHealthAt >= timeoutMs) showError(false);
+      }
+    }
+    healthTimer = setTimeout(function previewHealthTick() { checkHealth(expected); }, healthIntervalMs);
+  }
 
   // Compute the contain-fit mapping for the video frame inside the viewport:
   // scale = min(cw/sw, ch/sh), then center the scaled image. Returns {sx,sy,ox,oy}
@@ -119,10 +204,12 @@ function createPreview(deps) {
         pendingFacesJson = combined.substring(second + 1);
         if (b64 && b64 !== lastB64) {
           lastB64 = b64;
+          decoding = true;
           faceImg.src = b64;   // async load; onload redraws bg + overlay
         }
         lastVersion = combined.substring(0, first);
       }
+      lastTransportAt = now();
       if (lastB64 && faceImg.complete && faceImg.naturalWidth > 0) {
         // Keep overlay-only updates and layout/DPI changes responsive without
         // painting the unchanged JPEG again. Pending images draw on load.
@@ -250,9 +337,16 @@ function createPreview(deps) {
   function beginLoop(status) {
     stopLoop();
     var expected = generation;
+    previewStatus = status;
+    var loading = document.getElementById('cam-loading');
+    loading.style.display = 'flex';
+    loading.classList.remove('fade');
+    loading.classList.remove('is-blocked');
     faceImg = new Image();
     faceImg.onload = function() {
       if (!viewing || generation !== expected) return;
+      lastDecodedAt = now();
+      decoding = false;
       lastFacesJson = pendingFacesJson;
       drawBackgroundAndOverlay(true);
       if (!camReady) {
@@ -272,7 +366,10 @@ function createPreview(deps) {
     lastB64 = '';
     lastVersion = '';  // force the first snapshot even if backend data is identical
     viewing = true;
+    paused = false;
+    lastTransportAt = lastDecodedAt = lastHealthAt = now();
     renderFrame(expected);
+    healthTimer = setTimeout(function previewHealthTick() { checkHealth(expected); }, healthIntervalMs);
   }
 
   // Start the cam-screen live preview and kick the frame loop. Every restart
@@ -292,7 +389,32 @@ function createPreview(deps) {
     // the error and its recovery guidance are actually visible.
     document.getElementById('cam-loading').style.display = 'none';
     showBanner('cam', lfT("unable_to_start_preview_check_camera_use"), 'error', 15000);
+    showError(true);
     return false;
+  }
+
+  function reconnect() {
+    if (!failed || reconnecting || !consentGranted || !canReconnect()) return;
+    var expected = generation;
+    reconnecting = true;
+    var button = document.getElementById('btn-preview-reconnect');
+    button.disabled = true;
+    button.textContent = lfT('preview_reconnecting');
+    // Let the pending state paint before synchronous native camera work.
+    reconnectTimer = setTimeout(function() {
+      if (generation !== expected || !consentGranted) return;
+      if (!canReconnect()) {
+        reconnecting = false;
+        showError(false);
+        return;
+      }
+      var status = beginPreviewStatus();
+      var ok = false;
+      try { ok = H.ReconnectPreview() === true; } catch(e) {}
+      reconnecting = false;
+      if (ok) beginLoop(status);
+      else { status.failed(); showError(true); }
+    }, 50);
   }
 
   // Loop guards: viewing/timer are private. The host-side camera off/on call
@@ -303,6 +425,10 @@ function createPreview(deps) {
     viewing = false;
     clearTimeout(timer);
     clearTimeout(loadingTimer);
+    clearTimeout(healthTimer);
+    clearTimeout(reconnectTimer);
+    reconnecting = false;
+    hideError();
   }
   function startLoop() {
     if (!consentGranted) return;
@@ -311,8 +437,10 @@ function createPreview(deps) {
 
   return {
     restartPreview: restartPreview,
+    reconnect: reconnect,
+    hasError: function() { return failed; },
     isViewing: function() { return viewing; },
-    isReady: function() { return viewing && camReady; },
+    isReady: function() { return viewing && camReady && !failed && !paused; },
     stopLoop: stopLoop,
     startLoop: startLoop,
     setConsentGranted: function(value) { consentGranted = !!value; },

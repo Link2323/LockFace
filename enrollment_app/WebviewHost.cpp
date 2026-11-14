@@ -531,6 +531,7 @@ LRESULT WebviewHost::HandleMessage(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (m_wizard) {
             switch (wp) {
             case WTS_SESSION_LOCK:
+                m_wizard->SetSessionLocked(true);
                 // Win+L pressed — release camera so login credential provider can use it.
                 // Snapshot first: restore on unlock only if the UI had the
                 // preview running (it powers the camera off on non-cam tabs).
@@ -541,6 +542,7 @@ LRESULT WebviewHost::HandleMessage(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
                 m_wizard->StopPreview();
                 break;
             case WTS_SESSION_UNLOCK:
+                m_wizard->SetSessionLocked(false);
                 // User returned — restart preview only if it was running when
                 // the session locked (cam tab active at that moment).
                 if (m_previewActiveAtLock) {
@@ -745,6 +747,8 @@ void WebviewHost::EnableCustomFrame() {
         if (res) *res = MakeBool(ok); \
     }) \
     X(GetUiLanguage, 50, if (res) *res = MakeStr(ConsoleIsEnglish() ? "en" : "zh-CN")) \
+    X(GetPreviewHealth, 53, if (res) *res = MakeStr(m_wizard->GetPreviewHealth())) \
+    X(ReconnectPreview, 54, if (res) *res = MakeBool(m_wizard->RestartPreview())) \
     X(GetLanguageMode, 51, if (res) *res = MakeStr(facelogin::WstrToUtf8(facelogin::ui::LanguageMode()))) \
     X(SetLanguageMode, 52, { \
         if (res) *res = MakeBool(facelogin::ui::SetLanguageMode(OptionalArg(p, 0))); \

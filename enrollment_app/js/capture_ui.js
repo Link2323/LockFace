@@ -89,6 +89,10 @@ function createCaptureUi(deps) {
   function onCapture(consentOverride) {
     // While a capture runs, the primary button doubles as its cancel control.
     if (captureCtl.isActive()) { onCancelCapture(); return; }
+    if (previewCtl.hasError()) {
+      showBanner('cam', lfT("preview_reconnect_before_capture"), 'error');
+      return;
+    }
 
     // The first capture click in a session without consent opens the gate.
     // Acceptance resumes through restartPreview(), because declining left the

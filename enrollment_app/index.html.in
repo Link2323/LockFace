@@ -72,6 +72,11 @@
       </div>
       <canvas id="bg-canvas"></canvas>
       <canvas id="face-canvas"></canvas>
+      <div class="preview-error" id="preview-error" role="status" aria-live="polite" hidden>
+        <strong id="preview-error-title" data-i18n="preview_interrupted">摄像头画面已中断</strong>
+        <p id="preview-error-hint" data-i18n="preview_reconnect_hint">请检查摄像头连接，或关闭正在使用它的其他应用，然后重新连接。</p>
+        <button type="button" class="btn btn-primary" id="btn-preview-reconnect" onclick="onPreviewReconnect()" data-i18n="preview_reconnect">重新连接</button>
+      </div>
       <div class="cam-caption" id="cam-caption"><span data-i18n="place_your_face_in_the_frame_with">请将面部置于取景框内，确保光线充足。</span></div>
       <div class="banner" id="cam-banner"></div>
     </div>

@@ -291,5 +291,11 @@
   "appearance_and_language": "Appearance and language",
   "language": "Language",
   "language_next_open_hint": "Applies on next launch",
-  "color_mode": "Color mode"
+  "color_mode": "Color mode",
+  "preview_interrupted": "Camera feed interrupted",
+  "preview_unavailable": "Unable to connect to the camera",
+  "preview_reconnect_hint": "Check the camera connection or close other apps using it, then reconnect. If capture is running, cancel it or wait for it to finish first.",
+  "preview_reconnect": "Reconnect",
+  "preview_reconnecting": "Reconnecting…",
+  "preview_reconnect_before_capture": "Reconnect the camera before starting capture."
 }

@@ -165,8 +165,12 @@ public:
     // Returns empty if knownVersion matches, otherwise an atomic snapshot:
     // "<version>\x1E<frame base64>\x1E<faces json>". Empty version forces a read.
     std::string GetLatestFrameAndFaces(const std::string& knownVersion);
+    // Source-frame freshness, independent of JPEG equality/version. Called on
+    // the UI thread; stopped previews (minimize/lock) are intentional pauses.
+    std::string GetPreviewHealth();
 
     bool IsPreviewRunning() const { return m_previewRunning; }
+    void SetSessionLocked(bool locked) { m_sessionLocked = locked; }
 
     // Window focus/minimize state pushed by WebviewHost (WM_ACTIVATE /
     // WM_SIZE). Unfocused (window visible but not in the foreground): the
@@ -244,9 +248,11 @@ private:
     std::uint64_t m_previewVersion = 0;  // guarded by m_frameCacheMutex; survives restarts
     std::shared_ptr<const FrameImage> m_latestFrame;   // capture reads via borrow
     std::uint64_t m_latestFrameSequence = 0;           // real camera sequence; guarded by m_frameCacheMutex
+    std::chrono::steady_clock::time_point m_previewLastFrameAt{}; // same lock
 
     // Preview state
     bool m_previewRunning = false;
+    bool m_sessionLocked = false; // UI-thread lifecycle guard for manual reconnect
 
     EnrollmentCapture m_capture;
 

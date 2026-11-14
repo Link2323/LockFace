@@ -36,6 +36,7 @@
 {L"认证通信协议异常，请使用密码登录", L"Authentication protocol error. Use your password to sign in"},
 {L"工作进程收到了无效认证命令", L"Worker received an invalid authentication command"},
 {L"摄像头不可用", L"Camera unavailable"},
+{L"摄像头画面已中断，请检查连接后重试", L"Camera feed interrupted. Check the connection and retry"},
 {L"无法创建认证工作进程通信通道", L"Unable to create authentication worker channel"},
 {L"无法初始化工作进程安全属性", L"Unable to initialize worker security attributes"},
 {L"无法限制工作进程继承句柄", L"Unable to restrict inherited worker handles"},

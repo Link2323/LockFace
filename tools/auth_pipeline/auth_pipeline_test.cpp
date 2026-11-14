@@ -294,13 +294,116 @@ void TestFrozenCameraHonorsTimeout() {
             ++accepts;
             return BindingDecision{BindingDecisionKind::Accept, {}};
         }, [&] { return Clock::now() - start >= std::chrono::milliseconds(1500); },
-        [&] { return accepts != 0; }, 1);
+        [&] { return accepts != 0; }, 1, [] { return false; },
+        [](AuthPipelineCallbacks&, AuthPipelineConfig& config) {
+            config.authDeadline = ipc::MakeAuthDeadline(90);
+        });
     Check(accepts == 1, "frozen camera cannot supply more identity evidence");
     Check(result.outcome == AuthOutcome::TimedOut,
           "waiting for a new camera sequence honors the authentication deadline");
     std::printf("Frozen camera: %.3f s, timedOut=%d, cancelled=%d\n",
                 std::chrono::duration<double>(Clock::now() - start).count(),
                 result.outcome == AuthOutcome::TimedOut, result.outcome == AuthOutcome::Cancelled);
+}
+
+void TestCameraStallReportsBeforeAuthTimeout() {
+    for (int failure = 0; failure < 3; ++failure) {
+        unsigned int bindings = 0, notices = 0;
+        unsigned long long sequence = 0;
+        const auto start = Clock::now();
+        Clock::time_point notified{};
+        const auto result = Run(3,
+            [&](const std::vector<float>&, unsigned int, float, float, float) {
+                ++bindings;
+                return BindingDecision{BindingDecisionKind::Accept, {}};
+            }, [&] { return Clock::now() - start > std::chrono::milliseconds(1500); },
+            [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS, [] { return false; },
+            [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig&) {
+                callbacks.reportStatus = [&](const std::wstring& text) {
+                    if (text == L"摄像头画面已中断，请检查连接后重试") {
+                        ++notices;
+                        notified = Clock::now();
+                    }
+                };
+                callbacks.grabFrame = [&](FrameImage& frame, unsigned long long& seq) {
+                    if (bindings && failure == 1) return false;
+                    frame = FrameImage(160, 160);
+                    for (size_t i = 0; i < frame.size(); ++i) frame[i] = RgbPixel(80, 80, 80);
+                    if (!bindings) ++sequence;
+                    seq = bindings && failure == 2 ? sequence - 1 : sequence;
+                    return true;
+                };
+            });
+        Check(result.outcome == AuthOutcome::Failed &&
+                  result.errorMessage == L"摄像头画面已中断，请检查连接后重试",
+              "source stalls have a specific failure instead of the five-second timeout");
+        Check(bindings == 1, "a stalled camera cannot complete partial authentication");
+        Check(notices == 1 && notified - start < std::chrono::milliseconds(450),
+              "camera interruption is pushed once without waiting for the global deadline");
+        std::printf("Camera stall mode=%d: %.3f s, notices=%u\n", failure,
+            std::chrono::duration<double>(Clock::now() - start).count(), notices);
+    }
+}
+
+void TestShortCameraGapRecovers() {
+    for (bool missingBuffer : {false, true}) {
+        unsigned int bindings = 0, interruptions = 0;
+        unsigned long long sequence = 0;
+        Clock::time_point gapStart{};
+        const auto result = Run(3,
+            [&](const std::vector<float>&, unsigned int, float, float, float) {
+                if (++bindings == 1) gapStart = Clock::now();
+                return BindingDecision{BindingDecisionKind::Accept, {}};
+            }, [] { return false; }, [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS,
+            [] { return false; }, [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig&) {
+                callbacks.reportStatus = [&](const std::wstring& text) {
+                    if (text == L"摄像头画面已中断，请检查连接后重试") ++interruptions;
+                };
+                callbacks.grabFrame = [&](FrameImage& frame, unsigned long long& seq) {
+                    const bool gap = bindings == 1 && Clock::now() - gapStart < std::chrono::milliseconds(120);
+                    if (gap && missingBuffer) return false;
+                    frame = FrameImage(160, 160);
+                    for (size_t i = 0; i < frame.size(); ++i) frame[i] = RgbPixel(80, 80, 80);
+                    if (!gap) ++sequence;
+                    seq = sequence;
+                    return true;
+                };
+            });
+        Check(result.outcome == AuthOutcome::Succeeded && bindings == 3 && interruptions == 0,
+              "120ms source gaps recover without false interruption or lost identity checks");
+    }
+}
+
+void TestCameraStallPreparationAndCancellation() {
+    for (int scene = 0; scene < 3; ++scene) {
+        unsigned int bindings = 0;
+        unsigned long long sequence = 0;
+        const auto start = Clock::now();
+        const auto result = Run(3,
+            [&](const std::vector<float>&, unsigned int, float, float, float) {
+                ++bindings;
+                return BindingDecision{BindingDecisionKind::Accept, {}};
+            }, [&] { return scene == 2 && Clock::now() - start >= std::chrono::milliseconds(80); },
+            [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS, [] { return false; },
+            [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig& config) {
+                if (scene == 1) config.authDeadline = ipc::MakeAuthDeadline(350);
+                callbacks.grabFrame = [&](FrameImage& frame, unsigned long long& seq) {
+                    if (scene == 1) return false; // never supplied its first frame
+                    frame = FrameImage(160, 160);
+                    for (size_t i = 0; i < frame.size(); ++i) frame[i] = RgbPixel(80, 80, 80);
+                    if (scene == 2 && bindings == 0) ++sequence;
+                    seq = sequence;
+                    return true;
+                };
+            });
+        if (scene == 0)
+            Check(result.outcome == AuthOutcome::Failed && bindings == 0 &&
+                      result.errorMessage == L"摄像头画面已中断，请检查连接后重试",
+                  "source stalls during warmup fail before any identity binding");
+        else
+            Check(result.outcome == (scene == 1 ? AuthOutcome::TimedOut : AuthOutcome::Cancelled),
+                  "first-frame waiting and earlier cancellation preserve their own terminal states");
+    }
 }
 
 void TestFrozenCameraHonorsDisconnect() {
@@ -313,7 +416,7 @@ void TestFrozenCameraHonorsDisconnect() {
             return BindingDecision{BindingDecisionKind::Accept, {}};
         }, [&] { return Clock::now() - start >= std::chrono::milliseconds(1000); },
         [&] { return accepts != 0; }, 15,
-        [&] { return Clock::now() - start >= std::chrono::milliseconds(200); });
+        [&] { return Clock::now() - start >= std::chrono::milliseconds(80); });
     Check(result.outcome == AuthOutcome::Cancelled && accepts == 1,
           "client disconnect aborts a frozen camera without counting stale evidence");
     Check(Clock::now() - start < std::chrono::milliseconds(800),
@@ -534,7 +637,9 @@ void TestInterruptedTuneRecovery(TuneRecoveryScene scene = TuneRecoveryScene::St
             Check(result.outcome == AuthOutcome::Cancelled && bindings == 0,
                   "resumed settling aborts before binding on cancellation or disconnect");
         else if (scene == TuneRecoveryScene::Frozen)
-            Check(result.outcome == AuthOutcome::TimedOut, "resumed settling does not restart the shared deadline");
+            Check(result.outcome == AuthOutcome::Failed &&
+                      result.errorMessage == L"摄像头画面已中断，请检查连接后重试" && bindings == 0,
+                  "source stalls during exposure recovery fail before binding or the global deadline");
         if (round == 1)
             Check(writes.size() == startWrites, "unchanged scene retry does not undo recovered exposure");
     }
@@ -688,6 +793,14 @@ void TestWarmupSeeds() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--camera-stall") == 0) {
+        TestCameraStallReportsBeforeAuthTimeout();
+        TestShortCameraGapRecovers();
+        TestCameraStallPreparationAndCancellation();
+        TestFrozenCameraHonorsTimeout();
+        TestFrozenCameraHonorsDisconnect();
+        return g_failures == 0 ? 0 : 1;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--bright-fallback") == 0) {
         TestBrightFallbackFinishesBeforeBinding();
         return g_failures == 0 ? 0 : 1;
@@ -726,6 +839,9 @@ int main(int argc, char** argv) {
     TestCancelDuringIdentityRetry();
     TestPacingSkipsStaleFramesAndRetainsRetryAnchor();
     TestFrozenCameraHonorsTimeout();
+    TestCameraStallReportsBeforeAuthTimeout();
+    TestShortCameraGapRecovers();
+    TestCameraStallPreparationAndCancellation();
     TestFrozenCameraHonorsDisconnect();
     TestPreparationConsumesAuthBudget();
     TestExpiredHostDeadlineNeverBinds();

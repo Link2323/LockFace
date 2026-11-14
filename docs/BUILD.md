@@ -42,6 +42,8 @@ cmake --build build --config Release --target check --parallel 1
 
 `check` 先构建再通过 CTest 运行 15 个自动化测试，失败返回非零。只重跑已构建测试可用 `ctest --test-dir build -C Release --output-on-failure -L automated`。相机探针、标定、GUI 与锁屏实测不纳入此目标；普通产品构建和安装器打包不会运行测试。
 
+锁屏中途断流专项使用 `build/tools/auth_pipeline/Release/AuthPipelineTest.exe --camera-stall`，通过实际 pipeline 和推理替身验证重复/倒退序号、取帧失败在 200ms 看门狗后推送具体提示，120ms 短缺帧可恢复，以及更早的取消、断开和总截止时间不被改写。完整 `AuthPipelineTest` 还覆盖曝光恢复中的断流；`CredentialConcurrencyTest` 验证真实 CP 的状态推送、错误终态、中英文映射和迟到状态隔离。上述自动化不替代锁屏插拔设备和重新触发识别的实测。
+
 `AclUtilTest` 覆盖所有者/DACL 策略、低权限预建目录拒绝和错误日志；需额外在提升权限终端运行 `build/tools/acl_util/Release/AclUtilTest.exe`，验证管理员创建、已有 `data\` 及主库/备份显式读取权限修复和幂等。普通进程明确跳过这些提升权限用例。
 
 
@@ -130,7 +132,7 @@ SFace 自 2026-10-04 起使用清理 initializer graph inputs 的规范化 FP32 
 
 ## 前端开发
 
-注册页面采集流程的无硬件回归：`node tools/enrollment_ui/capture_flow_test.cjs`。该测试覆盖角度间取消、立即重试和旧回调隔离，以及重复预览帧不重绘、不重复传输图像、标注独立更新、布局/DPI 变化重绘和重启后强制同步。`EnrollmentSupportTest` 另覆盖实际 WIC JPEG 编解码的颜色通道、奇数宽度、横竖图尺寸、输入只读和空帧清除输出；实际 WebView2、摄像头与保存流程仍需 GUI 验收。
+注册页面采集流程的无硬件回归：`node tools/enrollment_ui/capture_flow_test.cjs`。该测试覆盖角度间取消、立即重试和旧回调隔离，以及重复预览帧不重绘、不重复传输图像、标注独立更新、布局/DPI 变化重绘和重启后强制同步；预览健康回归覆盖 200ms 源断流/解码/桥接停滞边界、首次启动和原生恢复后首帧的 5 秒等待、静止画面不误报、主动暂停与恢复失败、重连失败重试，以及采集/撤回/切页时的重连隔离。`EnrollmentSupportTest` 另覆盖实际 WIC JPEG 编解码的颜色通道、奇数宽度、横竖图尺寸、输入只读和空帧清除输出；实际 WebView2、摄像头与保存流程仍需 GUI 验收。
 
 ```powershell
 cd installer/LockFaceSetup/frontend

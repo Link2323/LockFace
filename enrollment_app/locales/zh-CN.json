@@ -291,5 +291,11 @@
   "appearance_and_language": "外观与语言",
   "language": "语言",
   "language_next_open_hint": "下次打开生效",
-  "color_mode": "颜色模式"
+  "color_mode": "颜色模式",
+  "preview_interrupted": "摄像头画面已中断",
+  "preview_unavailable": "无法连接摄像头",
+  "preview_reconnect_hint": "请检查摄像头连接，或关闭正在使用它的其他应用，然后重新连接。采集中请先取消或等待采集结束。",
+  "preview_reconnect": "重新连接",
+  "preview_reconnecting": "正在重新连接…",
+  "preview_reconnect_before_capture": "请先重新连接摄像头，再开始采集。"
 }

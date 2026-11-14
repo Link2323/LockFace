@@ -8,6 +8,7 @@
 #include "../common/ipc_protocol.h"
 
 #include <functional>
+#include <chrono>
 #include <future>
 #include <optional>
 #include <string>
@@ -175,6 +176,9 @@ public:
     AuthPipelineResult Run();
 
 private:
+    // Shared by warmup, exposure corrections and counted-frame acquisition.
+    // Repeated/backward source sequences never refresh the stream watchdog.
+    bool GrabCameraFrame(FrameImage& frame, unsigned long long& sequence);
     bool PrepareFrames(PreparedAuthFrames& prepared,
                        const SensorKnobs& sensorKnobs,
                        const std::function<bool()>& interrupted,
@@ -217,6 +221,10 @@ private:
     OnnxAntiSpoof& m_antiSpoof;
     AuthPipelineConfig m_config;
     AuthPipelineCallbacks m_callbacks;
+    bool m_haveSourceFrame = false;
+    bool m_sourceInterrupted = false;
+    unsigned long long m_lastSourceSequence = 0;
+    std::chrono::steady_clock::time_point m_lastSourceFrameAt{};
 };
 
 } // namespace facelogin

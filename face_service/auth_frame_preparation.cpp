@@ -186,7 +186,7 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     if (!seed.valid && !interrupted()) {
         FrameImage fresh;
         unsigned long long freshSeq = 0;
-        if (m_callbacks.grabFrame(fresh, freshSeq)) {
+        if (grabFrame(fresh, freshSeq)) {
             RotateFrame(fresh, m_config.cameraRotation);
             auto det = m_detector.DetectLargestFace(fresh);
             seed = AuthFrame{true, std::move(fresh), freshSeq, std::move(det),
@@ -217,7 +217,7 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
                 if (interrupted()) {
                     return false;
                 }
-                if (m_callbacks.grabFrame(fresh, freshSeq)) {
+                if (grabFrame(fresh, freshSeq)) {
                     lastObserved = std::max(lastObserved, freshSeq);
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(15));
@@ -227,7 +227,7 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
                 if (interrupted()) {
                     return false;
                 }
-                if (m_callbacks.grabFrame(fresh, freshSeq) && freshSeq > lastObserved) {
+                if (grabFrame(fresh, freshSeq) && freshSeq > lastObserved) {
                     RotateFrame(fresh, m_config.cameraRotation);
                     auto det = m_detector.DetectLargestFace(fresh);
                     // A lost face must replace the old detection too, so
@@ -247,7 +247,7 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
         const float faceLuma = FaceBoxLuma(seed.frame, *seed.det);
         if (faceLuma >= 0.0f) {
             const int tuneSteps = TuneFaceExposure(
-                faceLuma, sensorKnobs, m_callbacks.grabFrame,
+                faceLuma, sensorKnobs, grabFrame,
                 m_detector, interrupted,
                 m_config.cameraRotation, tuneCfg);
             if (tuneSteps > 0) seed = AuthFrame{};
@@ -258,7 +258,7 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
         // Recovery precedes all PAD/identity frames. Never reuse a seed
         // after this path: controls or the camera stream may have moved.
         darkRecoveryAttempted = IsSceneDark(seed.frame, tuneCfg);
-        TuneFaceExposure(sensorKnobs, m_callbacks.grabFrame,
+        TuneFaceExposure(sensorKnobs, grabFrame,
                          m_detector, interrupted,
                          m_config.cameraRotation, tuneCfg);
         seed = AuthFrame{};

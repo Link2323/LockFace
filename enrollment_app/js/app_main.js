@@ -24,7 +24,10 @@ function buildEnrollmentApp(deps) {
 
   var ui = createUiCommon({host: H});
   var previewCtl = createPreview({host: H, showBanner: ui.showBanner,
-                                  beginPreviewStatus: ui.beginPreviewStatus});
+                                  beginPreviewStatus: ui.beginPreviewStatus,
+                                  canReconnect: function() {
+                                    return nav.tab() === 'cam' && !captureCtl.isActive();
+                                  }});
   var captureCtl = createCaptureCtl({timers: timers});
   var consent = createConsentGate({host: H, previewCtl: previewCtl, ui: ui,
     onWithdraw: function() { captureUi.resetCaptureUi(); }});
@@ -96,6 +99,7 @@ var consoleApp = buildEnrollmentApp({
 });
 
 var switchTab = consoleApp.nav.switchTab,
+    onPreviewReconnect = consoleApp.previewCtl.reconnect,
     onCapture = consoleApp.captureUi.onCapture,
     onSave = consoleApp.enrollSave.onSave,
     onPwdCancel = consoleApp.enrollSave.onPwdCancel,

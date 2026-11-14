@@ -19,6 +19,27 @@ namespace facelogin {
 // the legacy 30 ms grab-loop pace and counts against the shared 5 s auth
 // budget; changing it invalidates the measured unlock baselines.
 static constexpr auto kDiscardRetryPace = std::chrono::milliseconds(30);
+static constexpr auto kCameraStallTimeout = std::chrono::milliseconds(200);
+static constexpr wchar_t kCameraInterrupted[] = L"摄像头画面已中断，请检查连接后重试";
+
+bool AuthPipeline::GrabCameraFrame(FrameImage& frame, unsigned long long& sequence) {
+    if (m_sourceInterrupted) return false;
+    const bool grabbed = m_callbacks.grabFrame(frame, sequence);
+    const auto now = std::chrono::steady_clock::now();
+    if (grabbed && (!m_haveSourceFrame || sequence > m_lastSourceSequence)) {
+        m_haveSourceFrame = true;
+        m_lastSourceSequence = sequence;
+        m_lastSourceFrameAt = now;
+    } else if (m_haveSourceFrame && now - m_lastSourceFrameAt >= kCameraStallTimeout) {
+        m_sourceInterrupted = true;
+        FACELOGIN_ERROR(L"Camera source stopped supplying fresh frames for 200ms during authentication");
+        // Push the explanation before terminal cleanup or pending inference
+        // joins, so the selected lock-screen tile can show it immediately.
+        m_callbacks.reportStatus(kCameraInterrupted);
+        return false;
+    }
+    return grabbed;
+}
 
 // Mean luma over the face bbox — the capture condition that dominates
 // identity-match distance (dark chips shift embeddings; the exposure
@@ -59,6 +80,8 @@ static bool PositionDiscontinuous(const FaceRect& faceRect, const FaceRect& prev
 }
 
 AuthPipelineResult AuthPipeline::Run() {
+    m_haveSourceFrame = false;
+    m_sourceInterrupted = false;
     AuthPipelineResult result;
     if (!m_callbacks.grabFrame || !m_callbacks.isCancelled ||
         !m_callbacks.isClientDisconnected || !m_callbacks.reportStatus ||
@@ -85,13 +108,20 @@ AuthPipelineResult AuthPipeline::Run() {
             result.outcome = AuthOutcome::TimedOut;
             return true;
         }
+        if (m_sourceInterrupted) {
+            result.outcome = AuthOutcome::Failed;
+            result.errorMessage = kCameraInterrupted;
+            return true;
+        }
         return false;
     };
     if (interrupted()) return result;
 
     try {
         const SensorKnobs& sensorKnobs = m_callbacks.sensorKnobs;
-        const auto& grabFrame = m_callbacks.grabFrame;
+        const auto grabFrame = [this](FrameImage& frame, unsigned long long& sequence) {
+            return GrabCameraFrame(frame, sequence);
+        };
 
         PreparedAuthFrames prepared;
         if (!PrepareFrames(prepared, sensorKnobs, interrupted, grabFrame)) {
@@ -288,13 +318,16 @@ std::optional<AuthLoopStop> AuthPipeline::PrefetchNextFrame(
 PreCountCorrection AuthPipeline::CorrectExposureBeforeFirstCount(
     AuthLoopState& state, PreparedAuthFrames& prepared, const AuthFrame& cur,
     const SensorKnobs& sensorKnobs, const std::function<bool()>& interrupted) {
+    const auto grabFrame = [this](FrameImage& frame, unsigned long long& sequence) {
+        return GrabCameraFrame(frame, sequence);
+    };
     auto& tuneCfg = prepared.tuneConfig;
     if (!cur.det) {
         if (state.sensorKnobsWired && !prepared.darkRecoveryAttempted &&
             IsSceneDark(cur.frame, tuneCfg)) {
             prepared.darkRecoveryAttempted = true;
             state.timing.Suspend(std::chrono::steady_clock::now());
-            TuneFaceExposure(sensorKnobs, m_callbacks.grabFrame, m_detector,
+            TuneFaceExposure(sensorKnobs, grabFrame, m_detector,
                              interrupted, m_config.cameraRotation, tuneCfg);
             state.timing.Resume(std::chrono::steady_clock::now());
             // All pre-write/no-face evidence is discarded with the frame.
@@ -316,7 +349,7 @@ PreCountCorrection AuthPipeline::CorrectExposureBeforeFirstCount(
         const float luma = FaceRegionLuma(cur.frame, faceRect);
         if (luma >= tuneCfg.minFaceLuma && luma <= tuneCfg.maxFaceLuma) {
             state.timing.Suspend(std::chrono::steady_clock::now());
-            ConfirmPendingFaceTune(sensorKnobs, m_callbacks.grabFrame, m_detector,
+            ConfirmPendingFaceTune(sensorKnobs, grabFrame, m_detector,
                 [&] { return interrupted() || m_callbacks.isClientDisconnected(); },
                 m_config.cameraRotation, cur.seq, tuneCfg);
             state.timing.Resume(std::chrono::steady_clock::now());
@@ -345,7 +378,7 @@ PreCountCorrection AuthPipeline::CorrectExposureBeforeFirstCount(
             // knobs and the camera stream may both have moved. The
             // pacing anchor is untouched — no frame was counted yet.
             TuneFaceExposure(lateLuma, sensorKnobs,
-                             m_callbacks.grabFrame, m_detector,
+                             grabFrame, m_detector,
                              interrupted, m_config.cameraRotation,
                              tuneCfg);
             state.timing.Resume(std::chrono::steady_clock::now());

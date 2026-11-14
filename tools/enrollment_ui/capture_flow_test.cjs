@@ -149,10 +149,16 @@ function previewFixture(initialFrame = 'jpeg-a') {
     });
   }
   const viewport = { clientWidth: 640, clientHeight: 360 };
-  const loading = { classList: { add() {} }, style: {} };
+  const loading = { classList: { add() {}, remove() {} }, style: {} };
+  const error = { hidden: true };
+  const reconnect = { disabled: false };
   const nodes = { 'bg-canvas': bg, viewport, 'cam-loading': loading,
+    'preview-error': error, 'btn-preview-reconnect': reconnect,
+    'preview-error-title': {}, 'preview-error-hint': {},
     'face-canvas': { getContext: () => faceContext } };
-  const state = { frame: initialFrame, faces: '[]' };
+  const state = { frame: initialFrame, faces: '[]', running: true, paused: false, frameAgeMs: 0,
+    now: 0, canReconnect: true, startOk: true, reconnectOk: true, reconnects: 0,
+    healthError: false, transportError: false };
   const transport = { polls: 0, payloads: 0 };
   let version = 0, previousSnapshot = '';
   const context = vm.createContext({
@@ -170,8 +176,15 @@ function previewFixture(initialFrame = 'jpeg-a') {
   vm.runInContext(fs.readFileSync(path.join(__dirname,
     '../../enrollment_app/js/preview.js'), 'utf8'), context);
   const preview = context.createPreview({ host: {
-    StartPreview: () => true, SetPreviewSize() {},
+    StartPreview: () => state.startOk, SetPreviewSize() {},
+    ReconnectPreview() { state.reconnects++; return state.reconnectOk; },
+    GetPreviewHealth() {
+      if (state.healthError) throw new Error('health bridge unavailable');
+      return JSON.stringify({ running: state.running, paused: state.paused, frameAgeMs: state.frameAgeMs,
+        hasFrame: state.hasFrame === undefined ? !!state.frame : state.hasFrame });
+    },
     GetLatestFrameAndFaces(knownVersion) {
+      if (state.transportError) throw new Error('frame bridge unavailable');
       transport.polls++;
       const snapshot = state.frame + '\x1e' + state.faces;
       if (snapshot !== previousSnapshot) { version++; previousSnapshot = snapshot; }
@@ -179,10 +192,11 @@ function previewFixture(initialFrame = 'jpeg-a') {
       transport.payloads++;
       return String(version) + '\x1e' + snapshot;
     }
-  }, showBanner() {}, beginPreviewStatus: () => ({ ready() {}, failed() {} }) });
+  }, now: () => state.now, canReconnect: () => state.canReconnect,
+  showBanner() {}, beginPreviewStatus: () => ({ ready() {}, failed() {} }) });
   preview.setConsentGranted(true);
   preview.restartPreview();
-  return { counts, viewport, state, context, preview, loading, transport,
+  return { counts, viewport, state, context, preview, loading, transport, error, reconnect,
     imageRequests: () => imageRequests,
     load() { image.complete = true; image.onload(); },
     imageCompletion: () => image.onload,
@@ -195,6 +209,12 @@ function previewFixture(initialFrame = 'jpeg-a') {
     poll() {
       const entry = [...pending].find(([, fn]) => fn.name === 'renderFrameTick');
       assert.ok(entry, 'preview polling is scheduled');
+      pending.delete(entry[0]);
+      entry[1]();
+    },
+    health() {
+      const entry = [...pending].find(([, fn]) => fn.name === 'previewHealthTick');
+      assert.ok(entry, 'preview health polling is scheduled');
       pending.delete(entry[0]);
       entry[1]();
     }
@@ -210,6 +230,205 @@ test('an empty backend cache waits for a valid JPEG without decoding the separat
   p.poll(); p.load();
   assert.equal(p.imageRequests(), 1);
   assert.equal(p.counts.images, 1);
+});
+
+test('a frozen camera shows a persistent reconnect action instead of its last frame', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.frameAgeMs = 199; p.health();
+  assert.equal(p.error.hidden, true, 'short gaps are tolerated');
+  p.state.frameAgeMs = 200; p.health();
+  assert.equal(p.error.hidden, false, '200ms without source frames must be visible');
+  assert.equal(p.reconnect.disabled, false);
+  assert.equal(p.preview.isReady(), false, 'a frozen preview is not ready for capture');
+});
+
+test('identical JPEGs stay healthy while source frames continue arriving', () => {
+  const p = previewFixture();
+  p.load();
+  for (let i = 1; i <= 20; i++) {
+    p.state.now = i * 100;
+    p.poll(); p.health();
+  }
+  assert.equal(p.error.hidden, true);
+  assert.equal(p.preview.isReady(), true);
+  assert.equal(p.transport.payloads, 1, 'health does not retransmit identical images');
+});
+
+test('natural source recovery clears the error even with the same JPEG', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.frameAgeMs = 200; p.health();
+  p.state.frameAgeMs = 0; p.health();
+  assert.equal(p.error.hidden, true);
+  assert.equal(p.preview.isReady(), true);
+  assert.equal(p.state.reconnects, 0, 'watchdog never opens a camera itself');
+});
+
+test('first camera frames keep a startup allowance instead of the active-feed deadline', () => {
+  const p = previewFixture('');
+  p.state.frameAgeMs = 4999; p.state.now = 4999; p.poll(); p.health();
+  assert.equal(p.error.hidden, true, 'first-frame startup has five seconds');
+  p.state.frameAgeMs = 5000; p.state.now = 5000; p.poll(); p.health();
+  assert.equal(p.error.hidden, false, 'startup cannot wait forever');
+});
+
+test('native resume before its first frame does not inherit the old ready-session timeout', () => {
+  const p = previewFixture();
+  p.load();
+  // Native lock/minimize may happen while JS is suspended: the next health
+  // result belongs to a restarted camera, with no source frame yet.
+  p.state.hasFrame = false;
+  p.state.frameAgeMs = 1000; p.health();
+  assert.equal(p.error.hidden, true);
+  p.state.frameAgeMs = 4999; p.health();
+  assert.equal(p.error.hidden, true);
+  p.state.frameAgeMs = 5000; p.health();
+  assert.equal(p.error.hidden, false);
+  p.state.hasFrame = true;
+  p.state.frameAgeMs = 0; p.health();
+  assert.equal(p.error.hidden, true);
+  p.state.frameAgeMs = 200; p.health();
+  assert.equal(p.error.hidden, false, 'active-feed deadline returns once source frames exist');
+});
+
+test('active preview decoding and bridge failures are reported at the shorter deadline', () => {
+  for (const failure of ['decode', 'health-bridge', 'frame-bridge']) {
+    const p = previewFixture();
+    p.load();
+    if (failure === 'decode') { p.state.frame = 'jpeg-next'; p.poll(); }
+    p.state.healthError = failure === 'health-bridge';
+    p.state.transportError = failure === 'frame-bridge';
+    if (failure === 'frame-bridge') p.poll();
+    p.state.now = 199; p.health();
+    assert.equal(p.error.hidden, true, failure + ' before deadline');
+    p.state.now = 200; p.health();
+    assert.equal(p.error.hidden, false, failure + ' at deadline');
+  }
+});
+
+test('lock/minimize pauses are quiet and a resumed source gets a fresh deadline', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.running = false;
+  p.state.paused = true;
+  p.state.now = 10000; p.health();
+  assert.equal(p.error.hidden, true);
+  assert.equal(p.preview.isReady(), false);
+  p.state.running = true;
+  p.state.paused = false;
+  p.poll(); p.health();
+  assert.equal(p.error.hidden, true);
+  assert.equal(p.preview.isReady(), true);
+  p.state.running = false; p.health();
+  assert.equal(p.error.hidden, false, 'failed native resume is still detected');
+});
+
+test('missing first frames, decode stalls and bridge failures all become visible', () => {
+  for (const failure of ['no-frame', 'no-decode', 'health-bridge', 'frame-bridge']) {
+    const p = previewFixture(failure === 'no-frame' ? '' : 'jpeg-a');
+    if (failure !== 'no-frame' && failure !== 'no-decode') p.load();
+    p.state.healthError = failure === 'health-bridge';
+    p.state.transportError = failure === 'frame-bridge';
+    p.state.frameAgeMs = failure === 'no-frame' ? 5000 : 0;
+    p.state.now = 5000; p.poll(); p.health();
+    assert.equal(p.error.hidden, false, failure);
+  }
+});
+
+test('suspended browser timers do not turn a fresh resumed source into a decode failure', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.now = 10000;
+  p.state.frame = 'jpeg-after-resume';
+  p.poll(); p.health();
+  assert.equal(p.error.hidden, true, 'the resumed image needs a chance to decode');
+  p.load();
+  assert.equal(p.preview.isReady(), true);
+  p.state.frameAgeMs = 10000;
+  p.state.now = 20000; p.health();
+  assert.equal(p.error.hidden, false, 'a stale native source never receives this grace');
+});
+
+test('reconnect uses native teardown once and waits for a new decoded frame', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.frameAgeMs = 5000; p.health();
+  p.preview.reconnect(); p.preview.reconnect();
+  assert.equal(p.reconnect.disabled, true);
+  assert.equal(p.state.reconnects, 0, 'pending UI paints before native work');
+  p.state.frameAgeMs = 0; p.flush();
+  assert.equal(p.state.reconnects, 1);
+  assert.equal(p.preview.isReady(), false);
+  p.load();
+  assert.equal(p.preview.isReady(), true);
+  assert.equal(p.error.hidden, true);
+});
+
+test('failed reconnect remains retryable, including a failed initial camera start', () => {
+  const p = previewFixture();
+  p.state.startOk = false; p.preview.restartPreview();
+  assert.equal(p.error.hidden, false);
+  p.state.reconnectOk = false;
+  p.preview.reconnect(); p.flush();
+  assert.equal(p.state.reconnects, 1);
+  assert.equal(p.reconnect.disabled, false);
+  assert.equal(p.error.hidden, false);
+  p.state.reconnectOk = true;
+  p.preview.reconnect(); p.flush(); p.load();
+  assert.equal(p.state.reconnects, 2);
+  assert.equal(p.error.hidden, true);
+});
+
+test('reconnect cannot interrupt capture, or survive withdrawal or a page switch', () => {
+  for (const stop of ['capture', 'withdrawal', 'page-switch']) {
+    const p = previewFixture();
+    p.load();
+    p.state.frameAgeMs = 5000; p.health();
+    p.preview.reconnect();
+    const queued = p.callbacks();
+    if (stop === 'capture') p.state.canReconnect = false;
+    if (stop === 'withdrawal') p.preview.setConsentGranted(false);
+    if (stop === 'page-switch') p.preview.stopLoop();
+    for (const fn of queued) fn();
+    assert.equal(p.state.reconnects, 0, stop);
+  }
+});
+
+test('capture disables reconnect until its own flow has ended', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.canReconnect = false;
+  p.state.frameAgeMs = 5000; p.health();
+  assert.equal(p.reconnect.disabled, true);
+  p.preview.reconnect(); p.flush();
+  assert.equal(p.state.reconnects, 0);
+  p.state.canReconnect = true; p.health();
+  assert.equal(p.reconnect.disabled, false);
+});
+
+test('the page blocks capture on a frozen preview and discards reconnect after switching tabs', () => {
+  let captures = 0, reconnects = 0;
+  const p = page({host: {
+    StartPreview: () => true, StopPreview() {},
+    GetPreviewHealth: () => '{"running":true,"frameAgeMs":5000}',
+    GetLatestFrameAndFaces: () => '1\x1edata:image/jpeg;base64,FRAME\x1e[]',
+    CaptureFaceSamples() { captures++; return true; },
+    ReconnectPreview() { reconnects++; return true; }
+  }});
+  p.timeouts.clear();
+  p.app.previewCtl.restartPreview();
+  [...p.timeouts.values()].find(fn => fn.name === 'previewHealthTick')();
+  assert.equal(p.element('preview-error').hidden, false);
+  assert.equal(p.element('cam-caption').textContent, '摄像头画面已中断');
+  p.context.onCapture();
+  assert.equal(captures, 0);
+  p.context.onPreviewReconnect();
+  const queued = [...p.timeouts.values()];
+  p.app.nav.switchTab('settings');
+  for (const fn of queued) fn();
+  assert.equal(reconnects, 0);
+  assert.equal(p.element('preview-error').hidden, true);
 });
 
 test('unchanged preview polls do not resize or repaint either canvas', () => {

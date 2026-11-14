@@ -185,6 +185,10 @@ bool EnrollmentWizard::StartPreview() {
 
     m_previewRunning = true;
     m_frameRunning = true;
+    {
+        std::lock_guard<std::mutex> lock(m_frameCacheMutex);
+        m_previewLastFrameAt = std::chrono::steady_clock::now();
+    }
 
     // Single background thread: GrabFrame → JPEG encode → detect → update caches.
     // The UI thread stays completely free; JS polls the caches via GetLatest*().
@@ -215,10 +219,9 @@ bool EnrollmentWizard::StartPreview() {
             FrameImage frame;
             unsigned long long frameSequence = 0;
             if (!m_webcam->GrabFrame(frame, &frameSequence, lastCameraSequence)) {
-                // GrabFrame self-shuts down after repeated failures, which is
-                // common when a camera is taken over during lock/resume.
-                // Rebuild it here with a bounded retry budget so the preview
-                // recovers without spinning forever on a dead capture graph.
+                // No new sequence is normal between callbacks. A graph that
+                // remains initialized but stops delivering frames is reported
+                // by GetPreviewHealth; rebuilding it belongs to the UI thread.
                 if (!m_webcam->IsInitialized() && m_frameRunning) {
                     if (++reinitAttempts > 3) {
                         FACELOGIN_ERROR(L"Preview camera re-init exceeded limit");
@@ -358,6 +361,7 @@ bool EnrollmentWizard::StartPreview() {
                 // under the lock, on either side.
                 m_latestFrame = std::make_shared<const FrameImage>(std::move(frame));
                 m_latestFrameSequence = frameSequence;
+                m_previewLastFrameAt = std::chrono::steady_clock::now();
             }
 
             // Minimized pacing: hold the whole loop at the low cadence until
@@ -424,6 +428,19 @@ void EnrollmentWizard::SetPreviewSize(int width, int height) {
         FACELOGIN_INFO(L"Preview encode target: %dx%d (canvas backing)",
                        width, height);
     }
+}
+
+std::string EnrollmentWizard::GetPreviewHealth() {
+    if (!m_previewRunning) {
+        const bool paused = m_sessionLocked || m_minimized.load(std::memory_order_relaxed);
+        return paused ? "{\"running\":false,\"paused\":true}"
+                      : "{\"running\":false,\"paused\":false}";
+    }
+    std::lock_guard<std::mutex> lock(m_frameCacheMutex);
+    const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - m_previewLastFrameAt).count();
+    return "{\"running\":true,\"hasFrame\":" + std::string(m_latestFrame ? "true" : "false") +
+        ",\"frameAgeMs\":" + std::to_string(age) + "}";
 }
 
 // ============================================================================
@@ -681,6 +698,8 @@ std::string EnrollmentWizard::GetConfigSaveStatus() const {
 }
 
 bool EnrollmentWizard::RestartPreview() {
+    if (m_sessionLocked || m_minimized.load(std::memory_order_relaxed) ||
+        m_capture.IsRunning()) return false;
     StopPreview();
     return StartPreview();
 }
