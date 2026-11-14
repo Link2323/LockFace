@@ -17,13 +17,13 @@ class LockFaceCredential;
 
 // Credential tile field indices, shared by the descriptor table below and
 // every GetFieldState/GetStringValue/SetField* call in LockFaceCredential.
-// Field 0 is pinned by the failure-tile design (keep first, CPFT_LARGE_TEXT);
+// Field 0 is the stable tile-list name; field 1 is the selected status heading.
 // field 3 doubles as the password-switch command link and carries retry-tile
 // visibility state. Indices are the wire contract with LogonUI — inserting
 // or reordering fields changes what the tile renders, not just our code.
 enum CredentialField {
     kFieldTitle      = 0,  // CPFT_LARGE_TEXT — "人脸登录"
-    kFieldStatus     = 1,  // CPFT_SMALL_TEXT — status / failure reason
+    kFieldStatus     = 1,  // CPFT_LARGE_TEXT — status / failure reason
     kFieldSubmit     = 2,  // CPFT_SUBMIT_BUTTON — hidden, auto-logon path
     kFieldSwitchLink = 3,  // CPFT_COMMAND_LINK — "切换到密码登录"
     kFieldRetryHint  = 4,  // CPFT_SMALL_TEXT — "请按任意键重试" hint line

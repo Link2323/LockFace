@@ -13,6 +13,7 @@
 ### 显示与认证
 
 - 支持 `CPUS_LOGON` 和 `CPUS_UNLOCK_WORKSTATION`。
+- 选中磁贴以当前状态作为系统大号标题（如“正在识别...”或“识别超时”），不再另显示固定的“人脸登录”；重试提示仍为独立小号文字。未选中的磁贴只保留固定名称“人脸登录”，不显示状态；Waiting 的安静等待与提示时序保持不变。
 - `LockFaceProvider::ReadUserCountFromDatabase` 只读 `users.dat` header；无注册账号时隐藏磁贴。
 - 登录与解锁行为一致：输入检测线程只在 `SetSelected()`（用户真正落到本磁贴）启动；`Advise()` 不监听全局输入，避免从未选中本磁贴的 MSA PIN 重置等流程中打字误开摄像头。`SetDeselected()` 先停止监听，再断开进行中的认证管道并释放摄像头；迟到响应由轮次 generation 和 `ShouldProcessPipeResponse` 一起丢弃。
 - 输入触发采用 `input_trigger_policy.h` 的**边沿状态机**，不再读取 `GetLastInputInfo`，也没有静默窗、沉降窗或键盘重复速度假设。Raw Input 键盘 MAKE/BREAK 进入纯策略类；鼠标只轮询物理按钮状态，移动事件没有进入策略的入口，因此永不触发。输入线程以 10ms 粒度采样按钮并通过 `MsgWaitForMultipleObjectsEx` 泵送 `WM_INPUT`。

@@ -696,14 +696,12 @@ STDMETHODIMP LockFaceCredential::GetFieldState(
     *pcpfis = CPFIS_NONE;
 
     switch (dwFieldID) {
-    case kFieldTitle: // "Face Login" label — kept on the failure tile too (user
-        // decision 2026-08-29: a title-less tile reads worse than a
-        // three-line one; line count was never the complaint).
-        *pcpfs = CPFS_DISPLAY_IN_BOTH;
+    case kFieldTitle: // Stable name in the tile list; selected tile uses status as its heading.
+        *pcpfs = CPFS_DISPLAY_IN_DESELECTED_TILE;
         break;
 
-    case kFieldStatus: // Status text — always visible so error states are seen
-        *pcpfs = CPFS_DISPLAY_IN_BOTH;
+    case kFieldStatus: // Large current-status heading in the selected tile.
+        *pcpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
         break;
 
     case kFieldSubmit: // Submit button — hidden in both scenarios

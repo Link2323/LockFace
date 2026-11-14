@@ -26,7 +26,7 @@ LockFaceProvider::LockFaceProvider() {
     m_rgFieldDescriptors[kFieldTitle].guidFieldType = GUID_NULL;
 
     m_rgFieldDescriptors[kFieldStatus].dwFieldID = kFieldStatus;
-    m_rgFieldDescriptors[kFieldStatus].cpft = CPFT_SMALL_TEXT;
+    m_rgFieldDescriptors[kFieldStatus].cpft = CPFT_LARGE_TEXT;
     m_rgFieldDescriptors[kFieldStatus].pszLabel = const_cast<LPWSTR>(facelogin::ui::Text(L"状态"));
     m_rgFieldDescriptors[kFieldStatus].guidFieldType = GUID_NULL;
 
