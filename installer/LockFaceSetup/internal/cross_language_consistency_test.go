@@ -31,18 +31,18 @@ func repoRead(t *testing.T, rel ...string) string {
 }
 
 // TestCredentialProviderCLSIDConsistent treats the DEFINE_GUID in
-// credential_provider/resource.h as the source of truth and requires every
+// src/provider/resource.h as the source of truth and requires every
 // string form of the CLSID — the resource.h comment, dllmain.cpp's
 // CLSID_STRING, the registry path in LockFaceProvider.cpp and this
 // installer's cleanup constant — to encode the same value.
 func TestCredentialProviderCLSIDConsistent(t *testing.T) {
-	resourceH := repoRead(t, "credential_provider", "resource.h")
+	resourceH := repoRead(t, "src", "provider", "resource.h")
 
 	defineRe := regexp.MustCompile(`(?s)DEFINE_GUID\s*\(\s*CLSID_\w+\s*,\s*` +
 		`((?:0x[0-9A-Fa-f]+\s*,\s*){10}0x[0-9A-Fa-f]+)\s*\)`)
 	m := defineRe.FindStringSubmatch(resourceH)
 	if m == nil {
-		t.Fatal("cannot parse DEFINE_GUID(CLSID_LockFaceProvider, ...) in credential_provider/resource.h")
+		t.Fatal("cannot parse DEFINE_GUID(CLSID_LockFaceProvider, ...) in src/provider/resource.h")
 	}
 	fields := regexp.MustCompile(`0x[0-9A-Fa-f]+`).FindAllString(m[1], -1)
 	if len(fields) != 11 {
@@ -65,11 +65,11 @@ func TestCredentialProviderCLSIDConsistent(t *testing.T) {
 		path []string
 		re   *regexp.Regexp
 	}{
-		{"resource.h comment", []string{"credential_provider", "resource.h"},
+		{"resource.h comment", []string{"src", "provider", "resource.h"},
 			regexp.MustCompile(`(\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\})`)},
-		{"dllmain.cpp CLSID_STRING", []string{"credential_provider", "dllmain.cpp"},
+		{"dllmain.cpp CLSID_STRING", []string{"src", "provider", "dllmain.cpp"},
 			regexp.MustCompile(`CLSID_STRING[^\n]*?L"(\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\})"`)},
-		{"LockFaceProvider.cpp registry path", []string{"credential_provider", "LockFaceProvider.cpp"},
+		{"LockFaceProvider.cpp registry path", []string{"src", "provider", "LockFaceProvider.cpp"},
 			regexp.MustCompile(`Credential Providers\\\\(\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\})`)},
 	}
 	for _, occ := range occurrences {
@@ -111,9 +111,9 @@ func TestInstallerConfigDefaultsMatchCPlusPlus(t *testing.T) {
 		t.Fatalf("parse written config: %v", err)
 	}
 
-	configH := repoRead(t, "common", "config_util.h")
-	configCpp := repoRead(t, "common", "config_util.cpp")
-	profileH := repoRead(t, "common", "recognizer_profile.h")
+	configH := repoRead(t, "src", "common", "config_util.h")
+	configCpp := repoRead(t, "src", "common", "config_util.cpp")
+	profileH := repoRead(t, "src", "common", "recognizer_profile.h")
 
 	// Keys the C++ side actually reads (ConfigFromJson).
 	cppKeys := map[string]bool{}
@@ -135,7 +135,7 @@ func TestInstallerConfigDefaultsMatchCPlusPlus(t *testing.T) {
 	}
 	thresholdM := regexp.MustCompile(`kDefaultMatchThreshold\s*=\s*([\d.]+)f`).FindStringSubmatch(profileH)
 	if thresholdM == nil {
-		t.Fatal("cannot parse kDefaultMatchThreshold in common/recognizer_profile.h")
+		t.Fatal("cannot parse kDefaultMatchThreshold in src/common/recognizer_profile.h")
 	}
 
 	// resolve maps a written config key to the value the C++ side defaults to.
@@ -200,9 +200,9 @@ func TestInstallerConfigDefaultsMatchCPlusPlus(t *testing.T) {
 // intentional — this test is what keeps them honest. If a regex no longer
 // matches, the JS copy was refactored: update the test, do not delete it.
 func TestEnrollmentUIConstantsMatchCpp(t *testing.T) {
-	captureH := repoRead(t, "enrollment_app", "enrollment_capture.h")
-	captureCpp := repoRead(t, "enrollment_app", "enrollment_capture.cpp")
-	storeH := repoRead(t, "common", "face_record.h")
+	captureH := repoRead(t, "src", "console", "enrollment_capture.h")
+	captureCpp := repoRead(t, "src", "console", "enrollment_capture.cpp")
+	storeH := repoRead(t, "src", "common", "face_record.h")
 	captureUI := repoRead(t, "web", "js", "capture_ui.js")
 	previewJS := repoRead(t, "web", "js", "preview.js")
 	facesJS := repoRead(t, "web", "js", "faces.js")
@@ -225,7 +225,7 @@ func TestEnrollmentUIConstantsMatchCpp(t *testing.T) {
 	cppLabelsM := regexp.MustCompile(`kAngleLabels\[[^\]]*\]\s*=\s*\{([^}]*)\}`).
 		FindStringSubmatch(captureH)
 	if cppLabelsM == nil {
-		t.Fatal("cannot parse kAngleLabels in enrollment_app/enrollment_capture.h")
+		t.Fatal("cannot parse kAngleLabels in src/console/enrollment_capture.h")
 	}
 	cppLabels := regexp.MustCompile(`L"([^"]+)"`).FindAllStringSubmatch(cppLabelsM[1], -1)
 	jsLabelsM := regexp.MustCompile(`ANGLE_LABELS\s*=\s*\[([^\]]*)\]`).FindStringSubmatch(captureUI)
@@ -247,7 +247,7 @@ func TestEnrollmentUIConstantsMatchCpp(t *testing.T) {
 	targetsM := regexp.MustCompile(`kAngleTargets\[[^\]]*\]\s*=\s*\{([^}]*)\}`).
 		FindStringSubmatch(captureH)
 	if targetsM == nil {
-		t.Fatal("cannot parse kAngleTargets in enrollment_app/enrollment_capture.h")
+		t.Fatal("cannot parse kAngleTargets in src/console/enrollment_capture.h")
 	}
 	targets := regexp.MustCompile(`-?\d+`).FindAllString(targetsM[1], -1)
 	if len(targets) != 3 || targets[0] != "0" {

@@ -33,7 +33,7 @@ for (const [directory, files] of [
   console.log(directory + ': ' + Object.keys(zh).length + ' bilingual messages checked');
 }
 
-const native = new Map([...read('common/ui_messages.inc').matchAll(/\{L("(?:\\.|[^"\\])*"), L("(?:\\.|[^"\\])*")\}/g)]
+const native = new Map([...read('src/common/ui_messages.inc').matchAll(/\{L("(?:\\.|[^"\\])*"), L("(?:\\.|[^"\\])*")\}/g)]
   .map(m => [JSON.parse(m[1]), JSON.parse(m[2])]));
 for (const [source, translated] of native) {
   assert.ok(translated && !han.test(translated), source);
@@ -41,8 +41,8 @@ for (const [source, translated] of native) {
 }
 // Every Chinese native UI/error message, including those relayed by the worker,
 // must have an English rendering. The wire values themselves stay unchanged.
-const nativeFiles = ['enrollment_app/main.cpp',
-  ...['credential_provider', 'face_service'].flatMap(dir => fs.readdirSync(path.join(root, dir))
+const nativeFiles = ['src/console/main.cpp',
+  ...['src/provider', 'src/service'].flatMap(dir => fs.readdirSync(path.join(root, dir))
     .filter(f => /\.(cpp|h)$/.test(f)).map(f => dir + '/' + f))];
 for (const file of nativeFiles) {
   const tokens = read(file).match(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|L"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"/g) || [];

@@ -2,9 +2,9 @@
 #include <credentialprovider.h>
 #include <ntsecapi.h>
 #include <iostream>
-#include "../../common/account_identity.h"
-#include "../../common/secure_clear.h"
-#include "../../credential_provider/LockFaceCredential.h"
+#include "../../src/common/account_identity.h"
+#include "../../src/common/secure_clear.h"
+#include "../../src/provider/LockFaceCredential.h"
 
 namespace facelogin::account_identity {
 // Deterministic directory fixture. Production ResolveUserSid is separately

@@ -4,5 +4,5 @@ add_executable(LivenessTimingTest
 )
 
 target_include_directories(LivenessTimingTest PRIVATE
-    ${CMAKE_SOURCE_DIR}/vision
+    ${CMAKE_SOURCE_DIR}/src/vision
 )

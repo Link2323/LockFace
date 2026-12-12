@@ -1,6 +1,6 @@
 # `users.dat` 持久化契约
 
-本文定义 LockFace 凭据数据库 V8 契约。公共头校验由服务与登录磁贴复用 [common/credential_header.h](../../common/credential_header.h)。存储实现事实源是 [`storage/credential_store.h`](../../storage/credential_store.h) 和 [`storage/credential_store.cpp`](../../storage/credential_store.cpp)。不要根据本文单独重写解析器；修改格式时必须同步所有消费者。
+本文定义 LockFace 凭据数据库 V8 契约。公共头校验由服务与登录磁贴复用 [src/common/credential_header.h](../../src/common/credential_header.h)。存储实现事实源是 [`src/storage/credential_store.h`](../../src/storage/credential_store.h) 和 [`src/storage/credential_store.cpp`](../../src/storage/credential_store.cpp)。不要根据本文单独重写解析器；修改格式时必须同步所有消费者。
 
 ## 位置与安全属性
 
@@ -122,9 +122,9 @@ HKCU 待办仍由注册端管理：服务无法连接时，下次启动注册程
 
 格式或语义变化时至少同步检查：
 
-- `storage/credential_store.h/cpp`
-- `credential_provider/LockFaceProvider.cpp` 的 header 读取
-- `enrollment_app/EnrollmentWizard.*`
+- `src/storage/credential_store.h/cpp`
+- `src/provider/LockFaceProvider.cpp` 的 header 读取
+- `src/console/EnrollmentWizard.*`
 - 安装/升级/卸载是否保留或清除用户数据
 - 本文和 `DEVELOPMENT.md`
 

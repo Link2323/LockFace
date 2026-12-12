@@ -30,8 +30,8 @@ cmake --build build --config Release --parallel
 
 | 目标 | 输出 |
 |---|---|
-| `LockFaceService` | `build/face_service/Release/LockFaceService.exe` |
-| `LockFaceCredentialProvider` | `build/credential_provider/Release/LockFaceCredentialProvider.dll` |
+| `LockFaceService` | `build/src/service/Release/LockFaceService.exe` |
+| `LockFaceCredentialProvider` | `build/src/provider/Release/LockFaceCredentialProvider.dll` |
 | `LockFaceConsole` | `installer/LockFaceSetup/resources/LockFaceConsole.exe` |
 
 开发测试从根 CMake 单独构建。无硬件自动化回归使用统一入口：
@@ -49,7 +49,7 @@ cmake --build build --config Release --target check --parallel 1
 
 `AuthenticationResidencyTest` 直接运行生产驻留状态机，以确定性 worker 替身覆盖预载中解锁、使用期间解锁、重载版本确认及失败、重载中解锁、加载失败重试、截止时间、worker 提前退出、终态补建策略和停止期间引用释放。测试不创建真实子进程或打开相机，不能替代进程/Job 故障注入及 Session 0 验收。
 
-服务和注册程序通过静态库复用共享实现：`vision/` 提供 `facelogin_camera`（DirectShow）与 `facelogin_inference`（ONNX Runtime），`storage/` 提供共享编解码库 `facelogin_enrollment_protocol`。凭据存储库 `facelogin_credential_store` 仅由服务和测试链接，录入操作在 `face_service/enrollment_manager.cpp` 执行。曝光状态文件读写由独立的 `facelogin_tune_state` 静态库提供，不依赖相机或推理。消费方链接目标即可获得头文件和传递依赖，不再把这些 `.cpp` 加入各自源码清单。相机诊断程序只链接相机库；`AuthPipelineTest` 保留确定性推理替身，不链接真实推理实现。Credential Provider 通过 `common/credential_header.h` 校验公开头部，继续使用自己的静态 CRT 构建。
+服务和注册程序通过静态库复用共享实现：`src/vision/` 提供 `facelogin_camera`（DirectShow）与 `facelogin_inference`（ONNX Runtime），`src/storage/` 提供共享编解码库 `facelogin_enrollment_protocol`。凭据存储库 `facelogin_credential_store` 仅由服务和测试链接，录入操作在 `src/service/enrollment_manager.cpp` 执行。曝光状态文件读写由独立的 `facelogin_tune_state` 静态库提供，不依赖相机或推理。消费方链接目标即可获得头文件和传递依赖，不再把这些 `.cpp` 加入各自源码清单。相机诊断程序只链接相机库；`AuthPipelineTest` 保留确定性推理替身，不链接真实推理实现。Credential Provider 通过 `src/common/credential_header.h` 校验公开头部，继续使用自己的静态 CRT 构建。
 
 凭据序列化可用 `CredentialSerializationTest` 和 `CredentialDomainRoutingTest` 两个目标验证。前者调用实际 Windows 凭据打包 API 并检查认证包、结构偏移、密码保护和登录/解锁消息类型；后者只替换 SID 查询，用固定域身份验证旧录入记录的真实域/SAM 覆盖和查询失败拒绝，以及重序列化缓存。它们不调用真实登录，不能替代域环境锁屏验收。
 
@@ -112,7 +112,7 @@ SFace 自 2026-10-04 起使用清理 initializer graph inputs 的规范化 FP32 
 
 开发验证与打包分开：安装器 Go 代码变更后在 `installer/LockFaceSetup/` 单独运行 `go test ./...`，C++ 测试按目标显式构建和运行。
 
-注册页面源文件为 `web/index.html.in`、`web/styles.css` 和 `enrollment_app/CMakeLists.txt` 中 `ENROLLMENT_JS_SOURCES` 列出的 15 个 JS 文件（位于 `web/js/`，`i18n.js` 到 `app_main.js`，列表顺序即拼接与依赖顺序）；CMake 合成为 `build/enrollment_app/index.html`，由生成的 `resource.rc` 嵌入 EXE，不增加运行期资源文件。修改任一源文件后须重建 C++；改动安装器 Go、Vue 或载荷提取逻辑时须重建安装器。单独运行 Wails 不会检测 C++ 资源是否过期。
+注册页面源文件为 `web/index.html.in`、`web/styles.css` 和 `src/console/CMakeLists.txt` 中 `ENROLLMENT_JS_SOURCES` 列出的 15 个 JS 文件（位于 `web/js/`，`i18n.js` 到 `app_main.js`，列表顺序即拼接与依赖顺序）；CMake 合成为 `build/src/console/index.html`，由生成的 `resource.rc` 嵌入 EXE，不增加运行期资源文件。修改任一源文件后须重建 C++；改动安装器 Go、Vue 或载荷提取逻辑时须重建安装器。单独运行 Wails 不会检测 C++ 资源是否过期。
 
 ### 资源白名单
 

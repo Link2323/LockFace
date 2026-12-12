@@ -60,12 +60,12 @@ if(MSVC)
     add_link_options(/DYNAMICBASE /NXCOMPAT /GUARD:CF)
 endif()
 
-add_subdirectory(common)
-add_subdirectory(vision)
-add_subdirectory(storage)
-add_subdirectory(face_service)
-add_subdirectory(credential_provider)
-add_subdirectory(enrollment_app)
+add_subdirectory(src/common)
+add_subdirectory(src/vision)
+add_subdirectory(src/storage)
+add_subdirectory(src/service)
+add_subdirectory(src/provider)
+add_subdirectory(src/console)
 # Development diagnostics and tests stay addressable as explicit CMake targets,
 # but are excluded from the normal product build. Target-level exclusion keeps
 # them available to `cmake --build ... --target <tool>` on Visual Studio.

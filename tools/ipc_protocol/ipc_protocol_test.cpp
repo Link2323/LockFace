@@ -1,5 +1,5 @@
-#include "../../common/ipc_protocol.h"
-#include "../../common/secure_clear.h"
+#include "../../src/common/ipc_protocol.h"
+#include "../../src/common/secure_clear.h"
 
 #include <cstdio>
 #include <cstring>

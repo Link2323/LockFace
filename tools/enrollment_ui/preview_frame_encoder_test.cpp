@@ -1,5 +1,5 @@
 // Exercise the real Windows JPEG codec without camera or WebView2 input.
-#include "../../enrollment_app/preview_frame_encoder.h"
+#include "../../src/console/preview_frame_encoder.h"
 
 #include <windows.h>
 #include <wincodec.h>

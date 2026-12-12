@@ -1,6 +1,6 @@
 #include <windows.h>
-#include "../../common/account_identity.h"
-#include "../../credential_provider/native_logon.h"
+#include "../../src/common/account_identity.h"
+#include "../../src/provider/native_logon.h"
 #include <credentialprovider.h>
 #include <ntsecapi.h>
 #include <wincred.h>
@@ -10,9 +10,9 @@
 #include <vector>
 #include <iostream>
 
-#include "../../credential_provider/pipe_client.h"
+#include "../../src/provider/pipe_client.h"
 
-#include "../../credential_provider/LockFaceCredential.h"
+#include "../../src/provider/LockFaceCredential.h"
 
 struct CredentialSerializationTestAccess {
     static HRESULT Pack(LockFaceCredential& credential, const wchar_t* domain, const wchar_t* upn,

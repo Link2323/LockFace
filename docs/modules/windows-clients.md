@@ -6,7 +6,7 @@
 
 ## Credential Provider
 
-目录：`credential_provider/`
+目录：`src/provider/`
 
 `LockFaceCredentialProvider.dll` 被 `LogonUI.exe` 以 COM Apartment 模型加载，实现 `ICredentialProvider` 和 `ICredentialProviderCredential`。它不是独立进程。
 
@@ -55,9 +55,9 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 字面量同时存在于：
 
-- `credential_provider/resource.h`
-- `credential_provider/dllmain.cpp`
-- `credential_provider/LockFaceProvider.cpp`
+- `src/provider/resource.h`
+- `src/provider/dllmain.cpp`
+- `src/provider/LockFaceProvider.cpp`
 - `installer/LockFaceSetup/internal/com.go`
 - `scripts/unregister_dev.bat`（开发环境卸载脚本）
 
@@ -65,7 +65,7 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 ## 注册控制台
 
-目录：`enrollment_app/`
+目录：`src/console/`
 
 `LockFaceConsole.exe` 是管理员运行的 Win32 + WebView2 应用。`EnrollmentWizard` 负责预览、采样和录入流程，协调采样、配置与账户模块调用；`WebviewHost` 把后端通过 `IDispatch` 暴露给嵌入的 `index.html`。
 
@@ -73,7 +73,7 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 注册端的 Windows 会话查询与密码验证集中在 `session_identity.*`；`service_client.*` 管理数据库重载、配置重载和学习状态查询的管道连接、等待及 ACK；`log_viewer.*` 管理四个固定日志来源的读取、旧 UTF-16 兼容和清空。这三者组成 `facelogin_enrollment_support` 静态库，供 Console 与独立测试使用，不依赖 WebView2、相机或推理模型。
 
-预览与注册使用 [`vision/`](../../vision/) 的相机和推理库，凭据保存与人脸管理使用 [`storage/`](../../storage/) 的数据库库。注册程序通过链接目标复用它们，不再包含或编译 `face_service/` 的内部文件。
+预览与注册使用 [`src/vision/`](../../src/vision/) 的相机和推理库，凭据保存与人脸管理使用 [`src/storage/`](../../src/storage/) 的数据库库。注册程序通过链接目标复用它们，不再包含或编译 `src/service/` 的内部文件。
 
 录入模型继续使用 ONNX Runtime CPU 推理。Console 在首次模型初始化前将默认 intra-op 线程数限制为 4（逻辑核心数较少时沿用更小默认值，显式 `FACELOGIN_ONNX_THREADS` 优先）；服务的线程策略不变。已初始化模型在 Console 进程内复用，停止预览时释放相机和曝光会话、清除帧缓存，恢复时重新准备相机与曝光，不重复加载模型；模型文件更新后须重启 Console 才会重新加载。
 
@@ -109,7 +109,7 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 2. `GetUserNameExW(NameUserPrincipal)` 获取 UPN。
 3. UPN 不可用时，仅从当前进程令牌的已启用 MSA 身份组解析邮箱，不使用机器级 IdentityStore 缓存。
 4. 当前进程令牌的用户 SID 为身份主源；仅在令牌读取失败时才按 UPN/SAM 查询，并拒绝非用户 SID，避免机器名与用户名相同时误取机器 SID。
-5. `common/account_identity.*` 用该 SID 反查域/SAM；本机、AD、MicrosoftAccount、AzureAD 分别识别。AD UPN 保留供身份使用，不参与 MSA/local 自动修复和变化提示。身份域不明确时不执行密码校验或账户绑定刷新。
+5. `src/common/account_identity.*` 用该 SID 反查域/SAM；本机、AD、MicrosoftAccount、AzureAD 分别识别。AD UPN 保留供身份使用，不参与 MSA/local 自动修复和变化提示。身份域不明确时不执行密码校验或账户绑定刷新。
 
 检测 MSA ↔ local 变化时必须保留已有脸并正确更新/清除 UPN。人脸录入要求账户具有 Windows 或 MSA 密码。
 
@@ -143,7 +143,7 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 ### WebView2 边界
 
-- `index.html.in`、`web/styles.css` 与 `enrollment_app/` 下的 JS 模块在 CMake 配置时按 `ENROLLMENT_JS_SOURCES` 列表顺序拼接为单个 `index.html`，编译进 `LockFaceConsole.exe`；修改任一源文件后必须重建 C++ 目标。
+- `index.html.in`、`web/styles.css` 与 `src/console/` 下的 JS 模块在 CMake 配置时按 `ENROLLMENT_JS_SOURCES` 列表顺序拼接为单个 `index.html`，编译进 `LockFaceConsole.exe`；修改任一源文件后必须重建 C++ 目标。
 - 预览每 100ms 通过本地宿主 `GetPreviewHealth` 检查源帧新鲜度，不访问服务管道。后台开始预览时重置单调计时，仅在取得新源序号并发布帧缓存后续期，同时报告当前相机会话是否已有首帧；相同 JPEG 不代表断流。正常出画后，连续 200ms 无新源帧、图像解码或桥接停滞时，显示持久的中英文中断提示和“重新连接”入口，前台通常在约 200–300ms 显示；首次启动或原生恢复后尚无首帧时，源帧等待仍允许 5 秒，首张画面解码和启动期桥接同样允许 5 秒。新帧恢复后自动收起。最小化和锁屏导致的主动释放保持安静，恢复启动失败则提供重连；WebView2 定时器被挂起或 UI 线程阻塞时不能保证前台检测时延。
 - “重新连接”经 `ReconnectPreview` 在 UI 线程复用 `RestartPreview`，先释放再按当前配置重建相机，不切换到其他设备。前端按预览代次丢弃切页、停止或撤回授权前排队的请求，并阻止重复点击和采集中重连；原生入口另拒绝锁屏、最小化或采样线程尚未退出时的重连。重连后等待新会话首张可解码画面，不恢复旧采集任务。此检测不能识别驱动持续提交新序号但图像内容已经冻结的情况。
 - JS 桥接的 dispId 清单以 `WebviewHost.cpp` 为准，不在文档复制。
@@ -159,15 +159,15 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 ## DataPath 差异
 
-Credential Provider 和 Enrollment 直接信任注册表 DataPath，读取不到时回退 ProgramData；只有服务使用 `ResolveSecureDataDir` 白名单。Enrollment 先提权，仅对无 DataPath 时的隐式回退目录通过 `common/acl_util.*` 指定 Administrators 所有者及受保护 DACL；现存低权限所有者被拒绝，可信所有者的宽松 DACL 才可修复。已配置目录的 ACL 由安装器/服务管理，避免用 Console 的 EXE 目录误判服务开发树。Enrollment 记录失败，服务启动时检查并 fail-closed；服务另对 `data\` 整个子树去掉普通用户读取授权。服务开发模式下数据目录恰为其 EXE 目录时跳过。因此修改路径逻辑必须同时检查：
+Credential Provider 和 Enrollment 直接信任注册表 DataPath，读取不到时回退 ProgramData；只有服务使用 `ResolveSecureDataDir` 白名单。Enrollment 先提权，仅对无 DataPath 时的隐式回退目录通过 `src/common/acl_util.*` 指定 Administrators 所有者及受保护 DACL；现存低权限所有者被拒绝，可信所有者的宽松 DACL 才可修复。已配置目录的 ACL 由安装器/服务管理，避免用 Console 的 EXE 目录误判服务开发树。Enrollment 记录失败，服务启动时检查并 fail-closed；服务另对 `data\` 整个子树去掉普通用户读取授权。服务开发模式下数据目录恰为其 EXE 目录时跳过。因此修改路径逻辑必须同时检查：
 
-- `credential_provider/dllmain.cpp`
-- `credential_provider/LockFaceProvider.cpp`
-- `enrollment_app/main.cpp`
-- `enrollment_app/EnrollmentWizard.cpp`
-- `common/data_path.*`
-- `common/acl_util.*`
-- `face_service/FaceService.cpp`、`face_service/request_dispatcher.cpp`、`face_service/authentication_coordinator.cpp`
+- `src/provider/dllmain.cpp`
+- `src/provider/LockFaceProvider.cpp`
+- `src/console/main.cpp`
+- `src/console/EnrollmentWizard.cpp`
+- `src/common/data_path.*`
+- `src/common/acl_util.*`
+- `src/service/FaceService.cpp`、`src/service/request_dispatcher.cpp`、`src/service/authentication_coordinator.cpp`
 
 不要因为默认安装结果一致，就假设三组件共享同一解析实现。
 

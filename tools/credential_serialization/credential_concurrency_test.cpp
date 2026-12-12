@@ -1,9 +1,9 @@
-#include "../../credential_provider/LockFaceCredential.h"
-#include "../../credential_provider/LockFaceProvider.h"
-#include "../../credential_provider/resource.h"
-#include "../../credential_provider/waiting_prompt_policy.h"
-#include "../../credential_provider/input_trigger_policy.h"
-#include "../../common/ui_language.h"
+#include "../../src/provider/LockFaceCredential.h"
+#include "../../src/provider/LockFaceProvider.h"
+#include "../../src/provider/resource.h"
+#include "../../src/provider/waiting_prompt_policy.h"
+#include "../../src/provider/input_trigger_policy.h"
+#include "../../src/common/ui_language.h"
 #include <thread>
 #include <iostream>
 #include <atomic>

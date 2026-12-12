@@ -6,7 +6,7 @@ production direct-stretch 512x512 path (mirrors onnx_models.cpp:241-252,
 BGR planar, (p - 127.5) / 128).  The model is opset 11, so per-tensor QDQ
 static quantization applies.
 
-The SCRFD decode below is a faithful port of vision/onnx_models.cpp:186-428;
+The SCRFD decode below is a faithful port of src/vision/onnx_models.cpp:186-428;
 it moved here from calibrate.py when that (retired-recognizer) calibration
 tool was removed.
 
@@ -42,20 +42,20 @@ BENCH_REPEATS = 20
 BENCH_WARMUP = 5
 
 # ---------------------------------------------------------------------------
-# SCRFD constants + decode — faithful port of vision/onnx_models.cpp:186-428.
+# SCRFD constants + decode — faithful port of src/vision/onnx_models.cpp:186-428.
 # ---------------------------------------------------------------------------
 
-# vision/onnx_models.cpp:244 — SCRFD input is a fixed square (512 since 2026-08).
+# src/vision/onnx_models.cpp:244 — SCRFD input is a fixed square (512 since 2026-08).
 SCRFD_INPUT_SIZE = 512  # production detect input (was 640; 512 validated
 # 2026-08: 60/60 detections, box IoU 0.96, detect time -34% on weak CPUs)
-# vision/onnx_models.cpp:311, 379.
+# src/vision/onnx_models.cpp:311, 379.
 SCRFD_SCORE_THRESHOLD = 0.5
 SCRFD_NMS_IOU = 0.5
 # Three strides, two anchors per cell. onnx_models.cpp:330-344.
 SCRFD_STRIDES = (8, 16, 32)
 SCRFD_NUM_ANCHORS = 2
 
-# vision/onnx_models.cpp:241-252. NOTE the divisor is 128.0, not 127.5.
+# src/vision/onnx_models.cpp:241-252. NOTE the divisor is 128.0, not 127.5.
 SCRFD_NORM_MEAN = 127.5
 SCRFD_NORM_DIVISOR = 128.0
 

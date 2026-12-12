@@ -109,8 +109,8 @@ Step "1/5 C++ product build (incremental, serial)" {
     if ($LASTEXITCODE -ne 0) { throw "cmake build failed (exit $LASTEXITCODE)" }
 }
 
-$faceRel = Join-Path $root "build/face_service/Release"
-$cpRel = Join-Path $root "build/credential_provider/Release"
+$faceRel = Join-Path $root "build/src/service/Release"
+$cpRel = Join-Path $root "build/src/provider/Release"
 Step "2/5 stage binaries + slim uninstaller" {
     # Restore the locked frontend packages before collecting their license
     # texts, so stale node_modules cannot label the new bundle with old terms.
@@ -123,8 +123,8 @@ Step "2/5 stage binaries + slim uninstaller" {
         }
     } finally { Pop-Location }
     & (Join-Path $PSScriptRoot "update_third_party_notices.ps1")
-    # Provider DLL builds to credential_provider/Release; everything else to
-    # face_service/Release — do NOT glob *.dll (that dir also holds build-tree
+    # Provider DLL builds to src/provider/Release; everything else to
+    # src/service/Release — do NOT glob *.dll (that dir also holds build-tree
     # noise outside the runtime closure).
     # App-local CRT (upstream #22): every /MD binary in the payload (service,
     # console, enrollment) imports msvcp140/vcruntime140/vcruntime140_1. Copy

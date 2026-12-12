@@ -5,6 +5,6 @@ add_executable(ModelIntegrityTest
 target_link_libraries(ModelIntegrityTest PRIVATE facelogin_common)
 
 target_include_directories(ModelIntegrityTest PRIVATE
-    ${CMAKE_SOURCE_DIR}/common
-    ${CMAKE_SOURCE_DIR}/face_service
+    ${CMAKE_SOURCE_DIR}/src/common
+    ${CMAKE_SOURCE_DIR}/src/service
 )

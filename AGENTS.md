@@ -19,12 +19,13 @@ LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wai
 
 | 目录 | 用途 |
 |---|---|
-| `face_service/` | Windows 服务与认证 worker |
-| `credential_provider/` | 由 LogonUI 加载的 Credential Provider COM DLL |
-| `enrollment_app/` | WebView2 注册 GUI（不是 `console/`） |
-| `common/` | 服务、凭据提供器和注册程序共享库 |
-| `vision/` | 服务与注册程序共用的相机采集、推理、对齐和曝光控制 |
-| `storage/` | 服务端凭据数据库读写与匹配、独立的共享录入协议 |
+| `src/service/` | Windows 服务与认证 worker |
+| `src/provider/` | 由 LogonUI 加载的 Credential Provider COM DLL |
+| `src/console/` | WebView2 注册程序的原生宿主与采集逻辑 |
+| `web/` | 注册页面、脚本、样式与双语资源 |
+| `src/common/` | 服务、凭据提供器和注册程序共享库 |
+| `src/vision/` | 服务与注册程序共用的相机采集、推理、对齐和曝光控制 |
+| `src/storage/` | 服务端凭据数据库读写与匹配、独立的共享录入协议 |
 | `installer/LockFaceSetup/` | Go/Wails 安装器；`resources/` 是嵌入载荷镜像 |
 | `assets/`、`scripts/` | 图像与模型资源、模型和开发辅助脚本 |
 | `tools/` | 离线分析与标定工具 |
@@ -36,7 +37,7 @@ LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wai
 - 构建、依赖和打包流程以 [`docs/BUILD.md`](docs/BUILD.md) 为准。优先使用 `scripts/build_installer.ps1`；版本同步使用 `scripts/bump_version.ps1`。
 - `installer/LockFaceSetup/resources/` 是打包载荷镜像，其中二进制和模型按文件类型被 Git 忽略。打包脚本按白名单复制和清理资源；运行时 DLL、CRT 与载荷清单见 [`docs/BUILD.md`](docs/BUILD.md)。
 - 完整安装器嵌入由 `resources/` 生成的 `payload.zip`，打包前按白名单清除意外残留；slim 卸载器不嵌入载荷。`tools/` 中的离线工具不属于安装载荷。
-- 注册页面修改 `web/index.html.in`、`web/styles.css` 和 `web/js/` 下的 JS 模块（`enrollment_app/CMakeLists.txt` 的 `ENROLLMENT_JS_SOURCES` 即拼接与依赖顺序，新增模块只需加进该列表，`tools/enrollment_ui/capture_flow_test.cjs` 运行时解析它）；CMake 合成并嵌入页面，不编辑 `build/enrollment_app/index.html`。构建与验证见 [`docs/BUILD.md`](docs/BUILD.md)。
+- 注册页面修改 `web/index.html.in`、`web/styles.css` 和 `web/js/` 下的 JS 模块（`src/console/CMakeLists.txt` 的 `ENROLLMENT_JS_SOURCES` 即拼接与依赖顺序，新增模块只需加进该列表，`tools/enrollment_ui/capture_flow_test.cjs` 运行时解析它）；CMake 合成并嵌入页面，不编辑 `build/src/console/index.html`。构建与验证见 [`docs/BUILD.md`](docs/BUILD.md)。
 - 不编辑 `installer/LockFaceSetup/frontend/wailsjs/` 下的生成绑定；通过 Wails 命令重新生成。
 - 普通构建和打包复用现有模型文件，不重复下载或量化。只有新克隆缺模型、哈希校验失败或任务明确要求升级时，才运行模型下载脚本。模型来源、哈希和转换规则见 `third_party/models/` 与 [`DEVELOPMENT.md`](DEVELOPMENT.md#sec-models)。
 - 依赖或模型变更时，同步更新适用的许可、来源记录和随包声明；事实源及更新脚本见 `docs/BUILD.md`、`third_party/sources.json`。
@@ -51,7 +52,7 @@ LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wai
 - 公共管道、worker 管道和 `users.dat` 格式以 `docs/contracts/` 中的契约文档为准。不要在本文件复制字段表或字节布局。
 - 修改隐私撤回或删除时，联查 `docs/modules/windows-clients.md`、`docs/contracts/users-dat.md` 和 `docs/contracts/ipc.md`：客户端待办与服务端认证禁用须跨重启保留，服务先持久接受撤回再删除并自动重试；完成以服务删除及同意记录清理为准；旧备份、临时文件和过期写库快照不得恢复已删数据。
 - `users.dat` 当前格式和模型标识见 [`docs/contracts/users-dat.md`](docs/contracts/users-dat.md)。格式、识别模型或模型标识变更可能影响现有录入，实施前先核对契约和迁移行为；多角度记录分别保存，不跨角度平均嵌入。
-- Credential Provider CLSID 同时出现在 `credential_provider/resource.h`、`credential_provider/dllmain.cpp`、`credential_provider/LockFaceProvider.cpp`、`installer/LockFaceSetup/internal/com.go`、`scripts/unregister_dev.bat` 和 `docs/modules/windows-clients.md`（共 6 处）；前四处由安装器的跨语言一致性测试钉住，改动时全部同步。
+- Credential Provider CLSID 同时出现在 `src/provider/resource.h`、`src/provider/dllmain.cpp`、`src/provider/LockFaceProvider.cpp`、`installer/LockFaceSetup/internal/com.go`、`scripts/unregister_dev.bat` 和 `docs/modules/windows-clients.md`（共 6 处）；前四处由安装器的跨语言一致性测试钉住，改动时全部同步。
 
 ## 编码与安全约束
 

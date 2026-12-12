@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 // The page file list is parsed from ENROLLMENT_JS_SOURCES in
-// enrollment_app/CMakeLists.txt — the single source of truth. The files are
+// src/console/CMakeLists.txt — the single source of truth. The files are
 // evaluated one by one here in that build order (concatenation order IS the
 // script's dependency order), so app_main.js (the composition root and the
 // only file with executable top-level code) must stay last in the CMake
@@ -13,9 +13,9 @@ const vm = require('node:vm');
 // as consoleApp. Renaming/removing a module breaks this parse loudly, so no
 // parallel list to keep in sync.
 const CMAKE_JS_LIST = fs.readFileSync(
-  path.join(__dirname, '../../enrollment_app/CMakeLists.txt'), 'utf8'
+  path.join(__dirname, '../../src/console/CMakeLists.txt'), 'utf8'
 ).match(/set\(ENROLLMENT_JS_SOURCES\s*([^)]*)\)/);
-assert.ok(CMAKE_JS_LIST, 'ENROLLMENT_JS_SOURCES not found in enrollment_app/CMakeLists.txt');
+assert.ok(CMAKE_JS_LIST, 'ENROLLMENT_JS_SOURCES not found in src/console/CMakeLists.txt');
 const PAGE_SOURCES = [...CMAKE_JS_LIST[1].matchAll(/js\/([\w.-]+\.js)/g)].map(m => m[1]);
 
 

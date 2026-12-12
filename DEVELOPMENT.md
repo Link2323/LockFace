@@ -17,26 +17,26 @@
 
 | 改动目标 | 代码入口 | 联查文档 | 最低验证 |
 |---|---|---|---|
-| 中英文界面、语言选择、提示文案 | `web/locales/`、安装器 `frontend/src/locales/`、`common/ui_language.h` / `ui_messages.inc`、安装器 `internal/ui_language.go` / `ui_messages.json` | [`localization.md`](docs/modules/localization.md) | `node tools/i18n/check.cjs` + 注册页面回归；对应 C++ 构建、Go 测试和前端构建 |
-| 认证循环、活体、识别、超时 | `face_service/authentication_coordinator.cpp`、`face_service/auth_pipeline.*`、`face_service/auth_worker*`、`vision/onnx_models.*` | [`face-service.md`](docs/modules/face-service.md)、[`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md) | Release 构建 + `AuthWorkerProtocolTest` + `ModelIntegrityTest` + `LivenessTimingTest` + `AuthPipelineTest` + 锁屏 |
-| 认证总时限、锁屏超时与迟到终态 | `common/ipc_protocol.h`、`face_service/authentication_coordinator.cpp`、`auth_worker_client.*`、`auth_pipeline.*`、`credential_provider/LockFaceCredential.*`、`pipe_client.*` | [`ipc.md`](docs/contracts/ipc.md)、[`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md)、[`windows-clients.md`](docs/modules/windows-clients.md) | 三端 Release 构建 + `AuthPipelineTest` + `IpcProtocolTest` + 锁屏；5 秒共用预算不得按阶段重置 |
-| worker 启动、私有 IPC、Job/超时 | `face_service/authentication_residency.*`、`face_service/auth_worker_client.*`、`auth_worker_protocol.*`、`main.cpp` | [`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md) | `AuthWorkerProtocolTest` + `AuthenticationResidencyTest` + 进程/Job 故障注入 |
-| 曝光与增益调节 | `vision/face_gain_tune.h`、`vision/tune_state.*`、`face_service/auth_pipeline.cpp`、`enrollment_app/preview_exposure.*` | [`face-service.md`](docs/modules/face-service.md) | Service/Console Release 构建 + `FaceGainTuneTest` + `AuthPipelineTest`；曝光响应与环境切换实测见模块文档 |
-| 相机生命周期、供帧与断流 | `vision/webcam_capture_dshow.*`、`face_service/auth_worker.cpp`、`face_service/auth_frame_preparation.*`、`face_service/auth_frame_stream.*`、`face_service/auth_pipeline.*` | [`face-service.md`](docs/modules/face-service.md)、[`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md) | Service/Console Release 构建 + `CameraLifecycleTest` + `AuthPipelineTest`；Session 0 与锁屏实测见模块文档，专项命令见 [`BUILD.md`](docs/BUILD.md) |
-| IPC 字段、终态、缓冲区、ACK/取消 | `common/ipc_protocol.*`、`face_service/pipe_server.*`、`credential_provider/pipe_client.*`、`enrollment_app/service_client.*` | [`ipc.md`](docs/contracts/ipc.md) | 三端构建 + `IpcProtocolTest` + `EnrollmentSupportTest` + 断开/超长消息 |
-| 人脸匹配、多人脸、`users.dat` | `storage/credential_store.*`、`storage/enrollment_protocol.*`、`face_service/enrollment_manager.*`、`face_service/credential_repository.*`、`enrollment_app/EnrollmentWizard.*`、`enrollment_app/enrollment_templates.*`、`enrollment_app/enrollment_accounts.*`、`credential_provider/LockFaceProvider.cpp`（header） | [`users-dat.md`](docs/contracts/users-dat.md) | `CredentialStoreTest` + 保存/重载/匹配 |
-| 锁屏磁贴、输入触发、COM、LSA、卡死 | `credential_provider/LockFaceCredential.*`、`credential_provider/input_trigger_policy.h`、`credential_provider/waiting_prompt_policy.h`、`credential_provider/auth_interaction_policy.h`、`credential_provider/LockFaceProvider.*`、`credential_provider/pipe_client.*` | [`windows-clients.md`](docs/modules/windows-clients.md)；消息问题再读 IPC 契约 | Release 构建 + `CredentialSerializationTest` + `CredentialDomainRoutingTest` + `CredentialConcurrencyTest` + 锁屏登录/解锁 |
-| 注册、人脸管理、预览与 WebView2 | `enrollment_app/EnrollmentWizard.*`、`enrollment_app/enrollment_capture.*`、`enrollment_app/WebviewHost.*`、`enrollment_app/preview_frame_encoder.*`、`web/index.html.in`、`web/js/`、`web/styles.css` | [`windows-clients.md`](docs/modules/windows-clients.md)；落盘变化再读 users.dat 契约 | Console Release 构建 + `EnrollmentSupportTest` + `node tools/enrollment_ui/capture_flow_test.cjs` + 管理员 GUI；共享相机或推理改动同时验证 Service |
-| 撤回同意、删除与备份清理 | `web/js/consent.js`、`privacy_withdrawal.*`、`WebviewHost.cpp`、`enrollment_accounts.*`、`service_client.*`、`face_service/request_dispatcher.cpp`、`face_service/credential_repository.cpp`、`storage/credential_store.*` | [`users-dat.md`](docs/contracts/users-dat.md)、[`ipc.md`](docs/contracts/ipc.md)、Windows 客户端/服务模块 | 三端 Release + `CredentialStoreTest` + `EnrollmentSupportTest` + `IpcProtocolTest` + 页面回归；GUI 撤回后锁屏不可再匹配 |
+| 中英文界面、语言选择、提示文案 | `web/locales/`、安装器 `frontend/src/locales/`、`src/common/ui_language.h` / `ui_messages.inc`、安装器 `internal/ui_language.go` / `ui_messages.json` | [`localization.md`](docs/modules/localization.md) | `node tools/i18n/check.cjs` + 注册页面回归；对应 C++ 构建、Go 测试和前端构建 |
+| 认证循环、活体、识别、超时 | `src/service/authentication_coordinator.cpp`、`src/service/auth_pipeline.*`、`src/service/auth_worker*`、`src/vision/onnx_models.*` | [`face-service.md`](docs/modules/face-service.md)、[`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md) | Release 构建 + `AuthWorkerProtocolTest` + `ModelIntegrityTest` + `LivenessTimingTest` + `AuthPipelineTest` + 锁屏 |
+| 认证总时限、锁屏超时与迟到终态 | `src/common/ipc_protocol.h`、`src/service/authentication_coordinator.cpp`、`auth_worker_client.*`、`auth_pipeline.*`、`src/provider/LockFaceCredential.*`、`pipe_client.*` | [`ipc.md`](docs/contracts/ipc.md)、[`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md)、[`windows-clients.md`](docs/modules/windows-clients.md) | 三端 Release 构建 + `AuthPipelineTest` + `IpcProtocolTest` + 锁屏；5 秒共用预算不得按阶段重置 |
+| worker 启动、私有 IPC、Job/超时 | `src/service/authentication_residency.*`、`src/service/auth_worker_client.*`、`auth_worker_protocol.*`、`main.cpp` | [`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md) | `AuthWorkerProtocolTest` + `AuthenticationResidencyTest` + 进程/Job 故障注入 |
+| 曝光与增益调节 | `src/vision/face_gain_tune.h`、`src/vision/tune_state.*`、`src/service/auth_pipeline.cpp`、`src/console/preview_exposure.*` | [`face-service.md`](docs/modules/face-service.md) | Service/Console Release 构建 + `FaceGainTuneTest` + `AuthPipelineTest`；曝光响应与环境切换实测见模块文档 |
+| 相机生命周期、供帧与断流 | `src/vision/webcam_capture_dshow.*`、`src/service/auth_worker.cpp`、`src/service/auth_frame_preparation.*`、`src/service/auth_frame_stream.*`、`src/service/auth_pipeline.*` | [`face-service.md`](docs/modules/face-service.md)、[`auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md) | Service/Console Release 构建 + `CameraLifecycleTest` + `AuthPipelineTest`；Session 0 与锁屏实测见模块文档，专项命令见 [`BUILD.md`](docs/BUILD.md) |
+| IPC 字段、终态、缓冲区、ACK/取消 | `src/common/ipc_protocol.*`、`src/service/pipe_server.*`、`src/provider/pipe_client.*`、`src/console/service_client.*` | [`ipc.md`](docs/contracts/ipc.md) | 三端构建 + `IpcProtocolTest` + `EnrollmentSupportTest` + 断开/超长消息 |
+| 人脸匹配、多人脸、`users.dat` | `src/storage/credential_store.*`、`src/storage/enrollment_protocol.*`、`src/service/enrollment_manager.*`、`src/service/credential_repository.*`、`src/console/EnrollmentWizard.*`、`src/console/enrollment_templates.*`、`src/console/enrollment_accounts.*`、`src/provider/LockFaceProvider.cpp`（header） | [`users-dat.md`](docs/contracts/users-dat.md) | `CredentialStoreTest` + 保存/重载/匹配 |
+| 锁屏磁贴、输入触发、COM、LSA、卡死 | `src/provider/LockFaceCredential.*`、`src/provider/input_trigger_policy.h`、`src/provider/waiting_prompt_policy.h`、`src/provider/auth_interaction_policy.h`、`src/provider/LockFaceProvider.*`、`src/provider/pipe_client.*` | [`windows-clients.md`](docs/modules/windows-clients.md)；消息问题再读 IPC 契约 | Release 构建 + `CredentialSerializationTest` + `CredentialDomainRoutingTest` + `CredentialConcurrencyTest` + 锁屏登录/解锁 |
+| 注册、人脸管理、预览与 WebView2 | `src/console/EnrollmentWizard.*`、`src/console/enrollment_capture.*`、`src/console/WebviewHost.*`、`src/console/preview_frame_encoder.*`、`web/index.html.in`、`web/js/`、`web/styles.css` | [`windows-clients.md`](docs/modules/windows-clients.md)；落盘变化再读 users.dat 契约 | Console Release 构建 + `EnrollmentSupportTest` + `node tools/enrollment_ui/capture_flow_test.cjs` + 管理员 GUI；共享相机或推理改动同时验证 Service |
+| 撤回同意、删除与备份清理 | `web/js/consent.js`、`privacy_withdrawal.*`、`WebviewHost.cpp`、`enrollment_accounts.*`、`service_client.*`、`src/service/request_dispatcher.cpp`、`src/service/credential_repository.cpp`、`src/storage/credential_store.*` | [`users-dat.md`](docs/contracts/users-dat.md)、[`ipc.md`](docs/contracts/ipc.md)、Windows 客户端/服务模块 | 三端 Release + `CredentialStoreTest` + `EnrollmentSupportTest` + `IpcProtocolTest` + 页面回归；GUI 撤回后锁屏不可再匹配 |
 | 隐私说明、安装阅读确认与人脸授权文案 | `docs/legal/privacy-notice.txt`、`web/index.html.in`、`installer/LockFaceSetup/frontend/src/App.vue`、`internal/consent.go` | Windows 客户端/安装器模块、[`docs/BUILD.md`](docs/BUILD.md) | 文书版本及随包副本核对 + Console Release + 页面回归 + 安装器 `go test ./...` 和前端构建；不把未实现能力写成承诺 |
-| 注册端账户识别、密码验证 | `enrollment_app/session_identity.*`；记录更新在 `enrollment_app/enrollment_accounts.*` | [`windows-clients.md`](docs/modules/windows-clients.md#账号身份) | Console Release 构建 + `EnrollmentSupportTest` + 本地/MSA/AD 管理员 GUI |
-| 注册端服务控制通信、配置保存状态、日志查看 | `enrollment_app/service_client.*`、`enrollment_app/EnrollmentWizard.*`、`web/js/settings.js`、`enrollment_app/log_viewer.*` | [`ipc.md`](docs/contracts/ipc.md)、[`windows-clients.md`](docs/modules/windows-clients.md) | Console Release 构建 + `EnrollmentSupportTest` + `IpcProtocolTest` + 页面回归 |
-| DataPath、日志、配置 | `common/data_path.*`、`face_service/FaceService.cpp`、`credential_provider/dllmain.cpp`、`credential_provider/LockFaceProvider.cpp`、`enrollment_app/main.cpp`、`enrollment_app/EnrollmentWizard.cpp`、`installer/LockFaceSetup/app.go`、`installer/LockFaceSetup/internal/com.go`、`installer/LockFaceSetup/internal/security.go` | 本文“路径与配置” | 三个 C++ 组件 + 安装器均检查 |
+| 注册端账户识别、密码验证 | `src/console/session_identity.*`；记录更新在 `src/console/enrollment_accounts.*` | [`windows-clients.md`](docs/modules/windows-clients.md#账号身份) | Console Release 构建 + `EnrollmentSupportTest` + 本地/MSA/AD 管理员 GUI |
+| 注册端服务控制通信、配置保存状态、日志查看 | `src/console/service_client.*`、`src/console/EnrollmentWizard.*`、`web/js/settings.js`、`src/console/log_viewer.*` | [`ipc.md`](docs/contracts/ipc.md)、[`windows-clients.md`](docs/modules/windows-clients.md) | Console Release 构建 + `EnrollmentSupportTest` + `IpcProtocolTest` + 页面回归 |
+| DataPath、日志、配置 | `src/common/data_path.*`、`src/service/FaceService.cpp`、`src/provider/dllmain.cpp`、`src/provider/LockFaceProvider.cpp`、`src/console/main.cpp`、`src/console/EnrollmentWizard.cpp`、`installer/LockFaceSetup/app.go`、`installer/LockFaceSetup/internal/com.go`、`installer/LockFaceSetup/internal/security.go` | 本文“路径与配置” | 三个 C++ 组件 + 安装器均检查 |
 | 安装、卸载、ACL、部署资源 | `installer/LockFaceSetup/app.go`、`installer/LockFaceSetup/internal/install.go`、`internal/deployment.go`、`internal/install_state.go`、`installer/LockFaceSetup/resources/` | [`installer.md`](docs/modules/installer.md)、[`docs/BUILD.md`](docs/BUILD.md) | 在 Setup 目录 `go test ./...` + 资源白名单 |
 | 只构建安装包 | `scripts/build_installer.ps1` | [`docs/BUILD.md`](docs/BUILD.md) | 运行完整脚本；只构建产品组件、卸载器及安装器，不构建或运行测试/诊断程序 |
 | 安装器 Vue 前端 | `installer/LockFaceSetup/frontend/src/` | [`installer.md`](docs/modules/installer.md) | 在 `frontend/` 运行 `npm run build` |
 | 第三方声明、模型许可、安装器许可查看 | `scripts/update_third_party_notices.ps1`、`scripts/stage_licenses.ps1`、`THIRD_PARTY_NOTICES.txt`、`third_party/MODEL_LICENSES.txt`、`docs/model-licenses.md`、`frontend/src/App.vue` | [`docs/BUILD.md`](docs/BUILD.md)、[`third_party/MODEL_LICENSES.txt`](third_party/MODEL_LICENSES.txt)、[`model-licenses.md`](docs/model-licenses.md) | 安装器 `go test ./...` + 前端构建；核对载荷/前端三份声明及 slim 卸载 |
-| 模型替换、量化、阈值 | `face_service/FaceService.cpp`、`installer/LockFaceSetup/internal/extract.go`、`scripts/download_models.ps1`、`tools/threshold_calibration/` | [`face-service.md`](docs/modules/face-service.md)、[历史阈值标定](docs/work/completed/threshold-calibration.md) | 标定 + hash/大小同步 + Go 测试 |
+| 模型替换、量化、阈值 | `src/service/FaceService.cpp`、`installer/LockFaceSetup/internal/extract.go`、`scripts/download_models.ps1`、`tools/threshold_calibration/` | [`face-service.md`](docs/modules/face-service.md)、[历史阈值标定](docs/work/completed/threshold-calibration.md) | 标定 + hash/大小同步 + Go 测试 |
 
 无硬件自动化回归统一执行 `cmake --build build --config Release --target check --parallel 1`；目标会先构建再运行自动化测试，不能替代相机、GUI 和锁屏实测。
 
@@ -46,7 +46,7 @@
 
 ## 关键文件索引
 
-### `common/`
+### `src/common/`
 
 | 文件 | 作用 | 隐蔽约束 |
 |---|---|---|
@@ -96,13 +96,13 @@ ProgramData 不是默认生产位置。
 | 服务（生产 EXE） | 按 EXE 目录所有者和 DACL 判定，不限盘符；`ResolveSecureDataDir` 只信 EXE 目录，异常重定向 fail-closed |
 | 服务（EXE 位于开发目录） | DataPath → 空值时 ProgramData；候选必须在开发白名单 |
 
-改路径逻辑时必须同时检查三个组件和安装器注册表/ACL，不能只改 `common/data_path.cpp`。
+改路径逻辑时必须同时检查三个组件和安装器注册表/ACL，不能只改 `src/common/data_path.cpp`。
 
-运行期目录 ACL 在 `common/acl_util.*`：低权限所有者直接拒绝，可信所有者才允许修复；`data\` 严格策略覆盖已有文件。专项验证用 `AclUtilTest`，分别在普通和提升权限进程中运行；普通进程明确跳过管理员创建/修复用例。服务开发构建目录例外见模块文档。
+运行期目录 ACL 在 `src/common/acl_util.*`：低权限所有者直接拒绝，可信所有者才允许修复；`data\` 严格策略覆盖已有文件。专项验证用 `AclUtilTest`，分别在普通和提升权限进程中运行；普通进程明确跳过管理员创建/修复用例。服务开发构建目录例外见模块文档。
 
 已知实现差异：`CredentialStore::GetDataDir()` 在调用方未设置目录时仍回退到旧 `%ProgramData%\FaceLogin`；当前服务和注册程序入口均显式设置 DataPath，因此生产入口不走此回退。修改存储路径时需留意此历史回退。
 
-配置字段事实源是 `common/config_util.h`;归一化逻辑在 `config_util.cpp`。认证阈值和实验依据只在服务模块与标定文档维护。
+配置字段事实源是 `src/common/config_util.h`;归一化逻辑在 `config_util.cpp`。认证阈值和实验依据只在服务模块与标定文档维护。
 
 <a id="sec-models"></a>
 ## 模型与部署入口

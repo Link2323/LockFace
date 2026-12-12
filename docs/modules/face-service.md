@@ -1,8 +1,8 @@
 # 人脸认证服务
 
-本文说明 `face_service/` 的进程边界和认证约束。实现入口为 [`FaceService.cpp`](../../face_service/FaceService.cpp)。服务循环接受连接并统一断开，`RequestDispatcher` 每次读取并分发一条请求，`AuthenticationCoordinator` 协调认证轮次、身份绑定与终态交付。管道 ACK 统一由 `PipeServer` 处理。公共 IPC、worker 私有 IPC 和数据库格式分别以 [`IPC 契约`](../contracts/ipc.md)、[`worker IPC 契约`](../contracts/auth-worker-ipc.md) 和 [`users.dat 契约`](../contracts/users-dat.md) 为准。
+本文说明 `src/service/` 的进程边界和认证约束。实现入口为 [`FaceService.cpp`](../../src/service/FaceService.cpp)。服务循环接受连接并统一断开，`RequestDispatcher` 每次读取并分发一条请求，`AuthenticationCoordinator` 协调认证轮次、身份绑定与终态交付。管道 ACK 统一由 `PipeServer` 处理。公共 IPC、worker 私有 IPC 和数据库格式分别以 [`IPC 契约`](../contracts/ipc.md)、[`worker IPC 契约`](../contracts/auth-worker-ipc.md) 和 [`users.dat 契约`](../contracts/users-dat.md) 为准。
 
-服务目录保留生命周期、认证流程、worker、管道和学习调度。相机、模型推理、对齐与曝光控制由共享目录 [`vision/`](../../vision/) 提供；凭据数据库与匹配由 [`storage/`](../../storage/) 提供。服务和注册程序链接同一份静态库实现，数据库运行状态由父服务持有，注册程序仅使用服务客户端；构建依赖见 [`BUILD.md`](../BUILD.md#c-构建)。
+服务目录保留生命周期、认证流程、worker、管道和学习调度。相机、模型推理、对齐与曝光控制由共享目录 [`src/vision/`](../../src/vision/) 提供；凭据数据库与匹配由 [`src/storage/`](../../src/storage/) 提供。服务和注册程序链接同一份静态库实现，数据库运行状态由父服务持有，注册程序仅使用服务客户端；构建依赖见 [`BUILD.md`](../BUILD.md#c-构建)。
 
 ## 职责与生命周期
 
@@ -55,17 +55,17 @@ AUTH_REQUEST → worker 打开相机并认证 → 父进程匹配 SID、构造�
 
 身份绑定返回 `Retry` 时，该帧不计入认证证据，并启动独立的 2 秒身份匹配失败计时；再次接受身份绑定时重置。即使此前已有活体帧通过，连续重试仍在该预算耗尽后的下一次身份拒绝时失败，不再只等 8 秒 PAD 窗口。首绑前曝光纠正会暂停该计时；无帧、无脸或 embedding 计算失败不会单独启动它。已有部分身份绑定后持续匹配失败，提示调整位置或光照后重试；窗口结束时若已计入的 PAD 帧全通过但仍有待完成的身份重试，也按身份未完成报告。日志用 `Authentication evidence incomplete` 分别记录身份绑定数和 PAD 通过/计帧数，避免将证据不足统一记成活体拒绝。
 
-认证准备阶段位于 `face_service/auth_frame_preparation.*`，集中处理曝光重放、预热异步检测、种子帧过期与调节；`auth_pipeline.cpp` 保留截止时间和身份/PAD 主循环。准备阶段使用主流程传入的中断检查，不重置预算。异步检测对象同时持有输入帧和 future，退出时先等待检测结束再释放帧；调节恢复状态在整轮认证期间保持固定地址。帧采集节奏由 `auth_frame_stream.*` 管理：计入证据的帧采集间隔至少 60 ms，序号严格递增；身份 Retry 和其他丢弃帧不推进锚点。主循环在身份/连续性检查通过后、预取下一帧前推进锚点，保持 PAD 与下一帧检测重叠。
+认证准备阶段位于 `src/service/auth_frame_preparation.*`，集中处理曝光重放、预热异步检测、种子帧过期与调节；`auth_pipeline.cpp` 保留截止时间和身份/PAD 主循环。准备阶段使用主流程传入的中断检查，不重置预算。异步检测对象同时持有输入帧和 future，退出时先等待检测结束再释放帧；调节恢复状态在整轮认证期间保持固定地址。帧采集节奏由 `auth_frame_stream.*` 管理：计入证据的帧采集间隔至少 60 ms，序号严格递增；身份 Retry 和其他丢弃帧不推进锚点。主循环在身份/连续性检查通过后、预取下一帧前推进锚点，保持 PAD 与下一帧检测重叠。
 
-预热与传感器控制实现见 `exposure_warmup.h`、`face_gain_tune.h` 和 `auth_pipeline.cpp`。状态类型与文件读写集中在 `vision/tune_state.*`；`face_gain_tune.h` 保留设备重放与调节策略。曝光探针的使用方法见 [`BUILD.md`](../BUILD.md)。
+预热与传感器控制实现见 `exposure_warmup.h`、`face_gain_tune.h` 和 `auth_pipeline.cpp`。状态类型与文件读写集中在 `src/vision/tune_state.*`；`face_gain_tune.h` 保留设备重放与调节策略。曝光探针的使用方法见 [`BUILD.md`](../BUILD.md)。
 
-当前落带参数和已确认调节进度的保存发生在最终身份/PAD 判断前；参数的有效性以曝光测量和稳定依据为准，认证失败本身不否定参数有效，认证成功也不保证参数适合下一轮的新光照。失败轮进度规则在 `AuthPipeline::Run` 的全部非成功终态（含取消、预环中止）统一结算：判定逻辑集中在 `EvaluateFailedRoundTuneProgress`（`vision/face_gain_tune.h`），写入记录由 `TuneWriteTracker` 承载（核心调节、无脸恢复与迟到纠正路径在写入成功后登记寄存器组合，稳定测量登记亮度）；日志行为 `Failed-round tune progress saved/not saved`。环境切换记录、重复恢复的待验证机制及后续提速候选见 [曝光问题与解锁提速方向](../work/completed/exposure-issues-and-speedups.md)。
+当前落带参数和已确认调节进度的保存发生在最终身份/PAD 判断前；参数的有效性以曝光测量和稳定依据为准，认证失败本身不否定参数有效，认证成功也不保证参数适合下一轮的新光照。失败轮进度规则在 `AuthPipeline::Run` 的全部非成功终态（含取消、预环中止）统一结算：判定逻辑集中在 `EvaluateFailedRoundTuneProgress`（`src/vision/face_gain_tune.h`），写入记录由 `TuneWriteTracker` 承载（核心调节、无脸恢复与迟到纠正路径在写入成功后登记寄存器组合，稳定测量登记亮度）；日志行为 `Failed-round tune progress saved/not saved`。环境切换记录、重复恢复的待验证机制及后续提速候选见 [曝光问题与解锁提速方向](../work/completed/exposure-issues-and-speedups.md)。
 
 调节写入因丢脸或样本预算耗尽而未确认时，共享调节器保留本次写入的亮度背景、方向和参数快照。认证在首个计帧前遇到落带人脸时最多接续复核一次：独立稳定门只采纳严格递增的新帧，使用原认证截止时间，复核前后参数及可查询的手动模式须与快照一致；通过后才更新缓存。复核不写硬件、不计身份/PAD 帧，不依赖认证结果，失败不得通过单帧落带分支补存。无脸恢复的场景亮度不能证明人脸响应，须按无响应回退条件重新确认人脸。正常稳定轮次不进入接续复核。
 
 ## 摄像头与模型
 
-SFace 正式运行导出已移除 174 个 initializer graph inputs，保留权重、节点和真正的图像输入；因此不再产生这组 ORT WARN。运行哈希由 `common/model_hashes.h` 固定，与原始上游哈希不同；来源及转换记录见 `third_party/models/sface/provenance.json`。已有 V6/SFC1 人脸库保持兼容，本次不改识别阈值或要求重录。原生输出与旧库对照、初始化/推理取舍见 [`sface-performance.md`](../work/completed/sface-performance.md)。
+SFace 正式运行导出已移除 174 个 initializer graph inputs，保留权重、节点和真正的图像输入；因此不再产生这组 ORT WARN。运行哈希由 `src/common/model_hashes.h` 固定，与原始上游哈希不同；来源及转换记录见 `third_party/models/sface/provenance.json`。已有 V6/SFC1 人脸库保持兼容，本次不改识别阈值或要求重录。原生输出与旧库对照、初始化/推理取舍见 [`sface-performance.md`](../work/completed/sface-performance.md)。
 
 所有运行期相机路径使用 DirectShow。锁屏预载只枚举设备并准备图骨架，不激活设备；设备仅在认证请求或用户启动预览后激活。worker 在 MTA，Enrollment 预览在 UI STA；DirectShow COM 初始化和释放必须留在同一线程。改动相机生命周期时要覆盖 Session 0 与桌面预览。
 
@@ -79,7 +79,7 @@ SFace 正式运行导出已移除 174 个 initializer graph inputs，保留权�
 | `face_recognition_sface_2021dec.onnx` | 112×112，128 维 embedding | SFace 身份识别 |
 | `MiniFASNetV2.onnx`、`MiniFASNetV1SE.onnx` | 2.7× / 4.0× 人脸裁剪 | 双模型融合 PAD |
 
-worker 在创建 Session 前校验四个模型的 SHA-256；C++ 哈希见 `common/model_hashes.h`，安装器提取时也会校验。普通构建复用现有模型，不要重新下载或量化。
+worker 在创建 Session 前校验四个模型的 SHA-256；C++ 哈希见 `src/common/model_hashes.h`，安装器提取时也会校验。普通构建复用现有模型，不要重新下载或量化。
 
 worker 的模型状态为 `Unloaded → Loading → Ready/Failed`。加载、释放由生命周期线程串行处理；配置重载会替换锁屏 worker，并在新 worker 就绪后确认。服务与 worker 分别写 `service.log`、`auth_worker.log`；排障步骤见 [`运维手册`](../operations/operations.md)。
 
@@ -103,7 +103,7 @@ worker 的模型状态为 `Unloaded → Loading → Ready/Failed`。加载、释
 
 - 模型缺失、哈希不符、PAD 推理异常或 worker 通信失败：拒绝人脸认证，保留 Windows 密码登录。
 - DataPath 不可信：服务拒绝启动。
-- 数据目录 ACL 不可收紧：服务拒绝启动。生产判定依据是 exe 目录的所有者和实际 DACL（所有者为 SYSTEM、Administrators 或 TrustedInstaller，且无非管理员写授权，不限盘符，`common/acl_util.h`）。新建数据目录显式指定 Administrators 所有者及受保护 DACL；现存低权限所有者或重解析点被拒绝，不接管其内容。可信所有者的根目录保持 SYSTEM+Administrators 全权、Users 只读；`data\` 及其已有文件/子目录逐项检查并收紧，去掉普通用户显式及继承的读取授权，覆盖主库、备份和临时文件。开发模式下数据目录恰为构建目录时跳过，避免锁死开发树。历史手工创建且所有者为具体用户 SID 的目录需管理员核验内容并修复所有权/权限，或重新安装；失败日志记录 API、具体路径和错误码，发生在文件日志挂载前的错误仅进入内存日志。
+- 数据目录 ACL 不可收紧：服务拒绝启动。生产判定依据是 exe 目录的所有者和实际 DACL（所有者为 SYSTEM、Administrators 或 TrustedInstaller，且无非管理员写授权，不限盘符，`src/common/acl_util.h`）。新建数据目录显式指定 Administrators 所有者及受保护 DACL；现存低权限所有者或重解析点被拒绝，不接管其内容。可信所有者的根目录保持 SYSTEM+Administrators 全权、Users 只读；`data\` 及其已有文件/子目录逐项检查并收紧，去掉普通用户显式及继承的读取授权，覆盖主库、备份和临时文件。开发模式下数据目录恰为构建目录时跳过，避免锁死开发树。历史手工创建且所有者为具体用户 SID 的目录需管理员核验内容并修复所有权/权限，或重新安装；失败日志记录 API、具体路径和错误码，发生在文件日志挂载前的错误仅进入内存日志。
 - 无人脸、PAD 失败或身份不一致：返回认证错误；全局时限耗尽：返回超时。
 - 修改认证顺序时检查 IPC、凭据匹配和密码清零；修改模型时同步哈希、安装器校验和标定文档；修改相机时覆盖 child 生命周期、Session 0 和桌面预览。
 

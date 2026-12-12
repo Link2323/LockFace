@@ -1,6 +1,6 @@
 # IPC 契约
 
-本文定义 LockFace 运行期命名管道的兼容边界。实现事实源是 [`common/ipc_protocol.h`](../../common/ipc_protocol.h)、[`common/ipc_protocol.cpp`](../../common/ipc_protocol.cpp)、[`face_service/pipe_server.cpp`](../../face_service/pipe_server.cpp) 和各客户端读写代码；本文用于解释跨文件约束。
+本文定义 LockFace 运行期命名管道的兼容边界。实现事实源是 [`src/common/ipc_protocol.h`](../../src/common/ipc_protocol.h)、[`src/common/ipc_protocol.cpp`](../../src/common/ipc_protocol.cpp)、[`src/service/pipe_server.cpp`](../../src/service/pipe_server.cpp) 和各客户端读写代码；本文用于解释跨文件约束。
 
 ## 参与方
 
@@ -110,12 +110,12 @@ CP                    Service
 
 修改消息、缓冲区或认证字段时同时检查：
 
-- `common/ipc_protocol.h/cpp`
-- `face_service/FaceService.cpp`、`face_service/request_dispatcher.cpp`、`face_service/authentication_coordinator.cpp`
-- `face_service/pipe_server.*`
-- `credential_provider/pipe_client.*`
-- `credential_provider/LockFaceCredential.*`
-- `enrollment_app/EnrollmentWizard.*`
+- `src/common/ipc_protocol.h/cpp`
+- `src/service/FaceService.cpp`、`src/service/request_dispatcher.cpp`、`src/service/authentication_coordinator.cpp`
+- `src/service/pipe_server.*`
+- `src/provider/pipe_client.*`
+- `src/provider/LockFaceCredential.*`
+- `src/console/EnrollmentWizard.*`
 - 本文及 `DEVELOPMENT.md` 的路由表
 
 至少验证：当前格式解析、含冒号密码、空 UPN、旧格式拒绝、终态后断开、客户端中途断开、超长消息处理，以及日志中没有明文密码。

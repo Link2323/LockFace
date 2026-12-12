@@ -1,9 +1,9 @@
 set(CREDENTIAL_TEST_SOURCES
-    ../../credential_provider/native_logon.cpp
-    ../../credential_provider/LockFaceCredential.cpp
-    ../../credential_provider/LockFaceProvider.cpp
-    ../../credential_provider/pipe_client.cpp
-    ../../credential_provider/dllmain.cpp)
+    ../../src/provider/native_logon.cpp
+    ../../src/provider/LockFaceCredential.cpp
+    ../../src/provider/LockFaceProvider.cpp
+    ../../src/provider/pipe_client.cpp
+    ../../src/provider/dllmain.cpp)
 foreach(test_target CredentialSerializationTest CredentialDomainRoutingTest)
     if(test_target STREQUAL "CredentialSerializationTest")
         set(test_source credential_serialization_test.cpp)

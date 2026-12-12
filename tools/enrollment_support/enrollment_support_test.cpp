@@ -1,12 +1,12 @@
 #include "log_viewer.h"
-#include "../../face_service/enrollment_manager.h"
+#include "../../src/service/enrollment_manager.h"
 
 template<class T> concept ContainsEmbedding = requires(T t) { t.embedding; };
 static_assert(!ContainsEmbedding<facelogin::enrollment::FaceMetadata>);
 #include "service_client.h"
 #include "request_dispatcher.h"
 #include "session_identity.h"
-#include "../../common/account_identity.h"
+#include "../../src/common/account_identity.h"
 #include "enrollment_accounts.h"
 #include "enrollment_capture_health.h"
 #include "ipc_protocol.h"
