@@ -46,6 +46,8 @@ Liveness detection on an ordinary camera uses two models, which lowers — but d
 
 The core is C++20; the installer is Go/Wails with a Vue frontend; the enrollment UI runs on WebView2. Inference is powered by ONNX Runtime. The deeper documentation is currently written in Chinese.
 
+Browse [native modules](src/), the [enrollment UI](web/), the [installer](installer/LockFaceSetup/), [automated tests](tests/) and [camera and calibration tools](tools/).
+
 | Document | Contents |
 |---|---|
 | [Development navigation](DEVELOPMENT.md) (in Chinese) | code entry points, module boundaries, verification commands |

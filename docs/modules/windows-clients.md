@@ -65,15 +65,15 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 ## 注册控制台
 
-目录：`src/console/`
+原生宿主位于 [src/console/](../../src/console/)，页面源码位于 [web/](../../web/)。
 
 `LockFaceConsole.exe` 是管理员运行的 Win32 + WebView2 应用。`EnrollmentWizard` 负责预览、采样和录入流程，协调采样、配置与账户模块调用；`WebviewHost` 把后端通过 `IDispatch` 暴露给嵌入的 `index.html`。
 
 账户列表、补录角度和采集后的去向均通过 `BeginAccountQuery` 和 `PollAccountQuery` 异步读取。一次查询使用同一份账户元数据计算人脸列表、数量和账户转换状态。失败时显示读取错误并停止当前操作。切换页面或撤回同意会丢弃未完成的回调。首次后台查询在无撤回待办时一并检查历史机器 SID 和空 MSA UPN，必要时调用一次身份更新并使用服务确认的快照。窗口销毁前等待查询结束。
 
-注册端的 Windows 会话查询与密码验证集中在 `session_identity.*`；`service_client.*` 管理数据库重载、配置重载和学习状态查询的管道连接、等待及 ACK；`log_viewer.*` 管理四个固定日志来源的读取、旧 UTF-16 兼容和清空。这三者组成 `facelogin_enrollment_support` 静态库，供 Console 与独立测试使用，不依赖 WebView2、相机或推理模型。
+注册端的 Windows 会话查询与密码验证集中在 `session_identity.*`；`service_client.*` 管理数据库重载、配置重载和学习状态查询的管道连接、等待及 ACK；`log_viewer.*` 管理四个固定日志来源的读取、旧 UTF-16 兼容和清空。它们与 `enrollment_accounts.*`、`privacy_withdrawal.*` 一起组成 `facelogin_enrollment_support` 静态库，供 Console 与独立测试使用，不依赖 WebView2、相机或推理模型。
 
-预览与注册使用 [`src/vision/`](../../src/vision/) 的相机和推理库，凭据保存与人脸管理使用 [`src/storage/`](../../src/storage/) 的数据库库。注册程序通过链接目标复用它们，不再包含或编译 `src/service/` 的内部文件。
+预览与注册使用 [`src/vision/`](../../src/vision/) 的相机和推理库，录入消息使用 [`src/storage/`](../../src/storage/) 的 `facelogin_enrollment_protocol`。注册程序通过 IPC 请求服务保存凭据和管理人脸，只有服务端链接凭据数据库实现并读写主库。
 
 录入模型继续使用 ONNX Runtime CPU 推理。Console 在首次模型初始化前将默认 intra-op 线程数限制为 4（逻辑核心数较少时沿用更小默认值，显式 `FACELOGIN_ONNX_THREADS` 优先）；服务的线程策略不变。已初始化模型在 Console 进程内复用，停止预览时释放相机和曝光会话、清除帧缓存，恢复时重新准备相机与曝光，不重复加载模型；模型文件更新后须重启 Console 才会重新加载。
 

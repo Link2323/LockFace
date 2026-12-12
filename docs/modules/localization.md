@@ -39,8 +39,8 @@ caption.textContent = lfT('capture_count', {count: total});
 注册端 JSON 在 CMake 配置阶段嵌入页面，不新增运行期语言文件。原生文案编译进各自二进制，兼容 Credential Provider 的静态 CRT。安装器 JSON 由 Vue/Go 分别嵌入。
 
 ```powershell
-node tools/i18n/check.cjs
-node tools/enrollment_ui/capture_flow_test.cjs
+node tests/i18n/check.cjs
+node tests/enrollment_ui/capture_flow_test.cjs
 cmake --build build --config Release --target LockFaceService LockFaceCredentialProvider LockFaceConsole --parallel 1
 ```
 

@@ -46,6 +46,8 @@ LockFace 通过 Windows Credential Provider 完成登录，因此需要在本机
 
 核心使用 C++20，安装器使用 Go / Wails 和 Vue，录入界面使用 WebView2。模型推理基于 ONNX Runtime。
 
+源码导航　[原生模块](src/) · [注册页面](web/) · [安装器](installer/LockFaceSetup/) · [自动化测试](tests/) · [相机与标定工具](tools/)
+
 | 文档 | 内容 |
 |---|---|
 | [开发导航](DEVELOPMENT.md) | 代码入口、模块边界、验证命令 |

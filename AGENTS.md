@@ -28,7 +28,9 @@ LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wai
 | `src/storage/` | 服务端凭据数据库读写与匹配、独立的共享录入协议 |
 | `installer/LockFaceSetup/` | Go/Wails 安装器；`resources/` 是嵌入载荷镜像 |
 | `assets/`、`scripts/` | 图像与模型资源、模型和开发辅助脚本 |
-| `tools/` | 离线分析与标定工具 |
+| `tests/` | 原生自动化测试、注册页面回归与双语检查 |
+| `tools/` | 摄像头实测、离线分析与标定工具 |
+| `third_party/` | WebView2 SDK、依赖来源与模型说明 |
 | `docs/` | 构建、契约、模块、设计与运维文档 |
 | `build/` | CMake 构建输出 |
 
@@ -37,7 +39,7 @@ LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wai
 - 构建、依赖和打包流程以 [`docs/BUILD.md`](docs/BUILD.md) 为准。优先使用 `scripts/build_installer.ps1`；版本同步使用 `scripts/bump_version.ps1`。
 - `installer/LockFaceSetup/resources/` 是打包载荷镜像，其中二进制和模型按文件类型被 Git 忽略。打包脚本按白名单复制和清理资源；运行时 DLL、CRT 与载荷清单见 [`docs/BUILD.md`](docs/BUILD.md)。
 - 完整安装器嵌入由 `resources/` 生成的 `payload.zip`，打包前按白名单清除意外残留；slim 卸载器不嵌入载荷。`tools/` 中的离线工具不属于安装载荷。
-- 注册页面修改 `web/index.html.in`、`web/styles.css` 和 `web/js/` 下的 JS 模块（`src/console/CMakeLists.txt` 的 `ENROLLMENT_JS_SOURCES` 即拼接与依赖顺序，新增模块只需加进该列表，`tools/enrollment_ui/capture_flow_test.cjs` 运行时解析它）；CMake 合成并嵌入页面，不编辑 `build/src/console/index.html`。构建与验证见 [`docs/BUILD.md`](docs/BUILD.md)。
+- 注册页面修改 `web/index.html.in`、`web/styles.css` 和 `web/js/` 下的 JS 模块（`src/console/CMakeLists.txt` 的 `ENROLLMENT_JS_SOURCES` 即拼接与依赖顺序，新增模块只需加进该列表，`tests/enrollment_ui/capture_flow_test.cjs` 运行时解析它）；CMake 合成并嵌入页面，不编辑 `build/src/console/index.html`。构建与验证见 [`docs/BUILD.md`](docs/BUILD.md)。
 - 不编辑 `installer/LockFaceSetup/frontend/wailsjs/` 下的生成绑定；通过 Wails 命令重新生成。
 - 普通构建和打包复用现有模型文件，不重复下载或量化。只有新克隆缺模型、哈希校验失败或任务明确要求升级时，才运行模型下载脚本。模型来源、哈希和转换规则见 `third_party/models/` 与 [`DEVELOPMENT.md`](DEVELOPMENT.md#sec-models)。
 - 依赖或模型变更时，同步更新适用的许可、来源记录和随包声明；事实源及更新脚本见 `docs/BUILD.md`、`third_party/sources.json`。

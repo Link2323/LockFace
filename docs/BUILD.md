@@ -13,7 +13,7 @@ go install github.com/wailsapp/wails/v2/cmd/wails@latest
 powershell -ExecutionPolicy Bypass -File scripts/restore_webview2.ps1
 ```
 
-第二条命令仅在新克隆缺少被忽略的 WebView2 loader library 时需要。
+第二条命令仅在新克隆缺少被忽略的 `third_party/webview2/lib/WebView2LoaderStatic.lib` 时需要。
 
 ## C++ 构建
 
@@ -24,7 +24,7 @@ cmake -B build -S . -G 'Visual Studio 18 2026' -DCMAKE_TOOLCHAIN_FILE='C:/vcpkg/
 cmake --build build --config Release --parallel
 ```
 
-默认构建生成 Service、Credential Provider 和 Console；`tools/` 下诊断程序与测试目标需通过 `--target <target>` 显式构建。Console、正式模型和 Console 内许可查看器所需文件会直接复制到安装器资源目录。
+默认构建生成 Service、Credential Provider 和 Console；`tools/` 下的诊断程序与 `tests/` 下的 C++ 测试目标需通过 `--target <target>` 显式构建。Console、正式模型和 Console 内许可查看器所需文件会直接复制到安装器资源目录。
 
 主要输出：
 
@@ -42,9 +42,9 @@ cmake --build build --config Release --target check --parallel 1
 
 `check` 先构建再通过 CTest 运行 15 个自动化测试，失败返回非零。只重跑已构建测试可用 `ctest --test-dir build -C Release --output-on-failure -L automated`。相机探针、标定、GUI 与锁屏实测不纳入此目标；普通产品构建和安装器打包不会运行测试。
 
-锁屏中途断流专项使用 `build/tools/auth_pipeline/Release/AuthPipelineTest.exe --camera-stall`，通过实际 pipeline 和推理替身验证重复/倒退序号、取帧失败在 200ms 看门狗后推送具体提示，120ms 短缺帧可恢复，以及更早的取消、断开和总截止时间不被改写。完整 `AuthPipelineTest` 还覆盖曝光恢复中的断流；`CredentialConcurrencyTest` 验证真实 CP 的状态推送、错误终态、中英文映射和迟到状态隔离。上述自动化不替代锁屏插拔设备和重新触发识别的实测。
+锁屏中途断流专项使用 `build/tests/auth_pipeline/Release/AuthPipelineTest.exe --camera-stall`，通过实际 pipeline 和推理替身验证重复/倒退序号、取帧失败在 200ms 看门狗后推送具体提示，120ms 短缺帧可恢复，以及更早的取消、断开和总截止时间不被改写。完整 `AuthPipelineTest` 还覆盖曝光恢复中的断流；`CredentialConcurrencyTest` 验证真实 CP 的状态推送、错误终态、中英文映射和迟到状态隔离。上述自动化不替代锁屏插拔设备和重新触发识别的实测。
 
-`AclUtilTest` 覆盖所有者/DACL 策略、低权限预建目录拒绝和错误日志；需额外在提升权限终端运行 `build/tools/acl_util/Release/AclUtilTest.exe`，验证管理员创建、已有 `data\` 及主库/备份显式读取权限修复和幂等。普通进程明确跳过这些提升权限用例。
+`AclUtilTest` 覆盖所有者/DACL 策略、低权限预建目录拒绝和错误日志；需额外在提升权限终端运行 `build/tests/acl_util/Release/AclUtilTest.exe`，验证管理员创建、已有 `data\` 及主库/备份显式读取权限修复和幂等。普通进程明确跳过这些提升权限用例。
 
 
 `AuthenticationResidencyTest` 直接运行生产驻留状态机，以确定性 worker 替身覆盖预载中解锁、使用期间解锁、重载版本确认及失败、重载中解锁、加载失败重试、截止时间、worker 提前退出、终态补建策略和停止期间引用释放。测试不创建真实子进程或打开相机，不能替代进程/Job 故障注入及 Session 0 验收。
@@ -64,8 +64,8 @@ ctest --test-dir build -C Debug --output-on-failure -R '^CredentialConcurrencyTe
 
 ```powershell
 cmake --build build --config Release --target EnrollmentSupportTest IpcProtocolTest --parallel 1
-.\build\tools\enrollment_support\Release\EnrollmentSupportTest.exe
-.\build\tools\ipc_protocol\Release\IpcProtocolTest.exe
+.\build\tests\enrollment_support\Release\EnrollmentSupportTest.exe
+.\build\tests\ipc_protocol\Release\IpcProtocolTest.exe
 ```
 
 `EnrollmentSupportTest` 使用独立命名管道和自动清理的临时日志目录，覆盖服务请求/ACK、拒绝与断开响应，以及日志编码、截尾和正在写入的日志清空；另以可控时钟验证注册采集断流超时和重复缓存帧不续期，并验证人脸管理更改已落盘但服务未确认时的结果和重载。
@@ -74,7 +74,7 @@ cmake --build build --config Release --target EnrollmentSupportTest IpcProtocolT
 
 凭据保护回归：`CredentialStoreTest` 验证 V8 加密模板往返、缓存清理、其他身份拒绝、密文/外层 header 篡改拒绝和未升级 V6/V7 拒绝；SYSTEM 专用迁移用例在普通用户进程中明确跳过。`EnrollmentSupportTest` 验证假服务管道在端点身份验证失败时收不到密码或模板字节，并验证管理消息编解码、本人元数据、批量保存、容量失败及 SID 冒用拒绝。
 
-可用 `build/tools/credential_store/Release/CredentialStoreTest.exe --benchmark-unseal` 测量真实 V8 `RestorePlaintext` 加清理：仅创建临时合成数据，5 账户/15 模板、1,000 轮，输出中位数/P95/最大值，结束自动清理；当前身份的基准不能代替 SYSTEM/Session 0 锁屏对照。
+可用 `build/tests/credential_store/Release/CredentialStoreTest.exe --benchmark-unseal` 测量真实 V8 `RestorePlaintext` 加清理：仅创建临时合成数据，5 账户/15 模板、1,000 轮，输出中位数/P95/最大值，结束自动清理；当前身份的基准不能代替 SYSTEM/Session 0 锁屏对照。
 
 `EnrollmentSupportTest` 与服务链接同一 `facelogin_service_requests` 静态库，通过独立管道和临时库验证分发、ACK、空库与损坏库认证失败、学习状态和无效录入请求。测试还使用真实 `PipeServer`，验证 Identification/Impersonation 客户端的启用管理员组授权、普通/deny-only 令牌和匿名客户端拒绝，以及每次检查后恢复服务线程身份。需分别在未提升权限和提升后的管理员进程中运行；仅普通用户用例无法发现管理员也被错误拒绝的回归。
 
@@ -134,7 +134,7 @@ SFace 自 2026-10-04 起使用清理 initializer graph inputs 的规范化 FP32 
 
 ## 前端开发
 
-注册页面采集流程的无硬件回归：`node tools/enrollment_ui/capture_flow_test.cjs`。该测试覆盖角度间取消、立即重试和旧回调隔离，以及重复预览帧不重绘、不重复传输图像、标注独立更新、布局/DPI 变化重绘和重启后强制同步；预览健康回归覆盖 200ms 源断流/解码/桥接停滞边界、首次启动和原生恢复后首帧的 5 秒等待、静止画面不误报、主动暂停与恢复失败、重连失败重试，以及采集/撤回/切页时的重连隔离。`EnrollmentSupportTest` 另覆盖实际 WIC JPEG 编解码的颜色通道、奇数宽度、横竖图尺寸、输入只读和空帧清除输出；实际 WebView2、摄像头与保存流程仍需 GUI 验收。
+注册页面采集流程的无硬件回归：`node tests/enrollment_ui/capture_flow_test.cjs`。该测试覆盖角度间取消、立即重试和旧回调隔离，以及重复预览帧不重绘、不重复传输图像、标注独立更新、布局/DPI 变化重绘和重启后强制同步；预览健康回归覆盖 200ms 源断流/解码/桥接停滞边界、首次启动和原生恢复后首帧的 5 秒等待、静止画面不误报、主动暂停与恢复失败、重连失败重试，以及采集/撤回/切页时的重连隔离。`EnrollmentSupportTest` 另覆盖实际 WIC JPEG 编解码的颜色通道、奇数宽度、横竖图尺寸、输入只读和空帧清除输出；实际 WebView2、摄像头与保存流程仍需 GUI 验收。
 
 ```powershell
 cd installer/LockFaceSetup/frontend
@@ -160,4 +160,4 @@ CMake 产物从根 `project()` 版本生成 VERSIONINFO。Wails 的 `build/windo
 (Get-Item <exe>).VersionInfo.ProductVersion
 ```
 
-界面语言与文案维护见 [localization.md](modules/localization.md)。中英文 JSON 编译进注册页面和安装器；额外的 `PRIVACY.en.txt`、`MODEL_LICENSES.en.txt` 由许可暂存脚本从规范源复制，同时列入载荷白名单和完整/slim 安装器的前端资源。安装器前端构建会先执行 `node tools/i18n/check.cjs`（从仓库根目录运行时的路径）。
+界面语言与文案维护见 [localization.md](modules/localization.md)。中英文 JSON 编译进注册页面和安装器；额外的 `PRIVACY.en.txt`、`MODEL_LICENSES.en.txt` 由许可暂存脚本从规范源复制，同时列入载荷白名单和完整/slim 安装器的前端资源。安装器前端构建会先执行 `node tests/i18n/check.cjs`（从仓库根目录运行时的路径）。

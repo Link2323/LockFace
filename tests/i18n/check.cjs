@@ -1,4 +1,4 @@
-// Run from any directory: node tools/i18n/check.cjs
+// Run from any directory: node tests/i18n/check.cjs
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

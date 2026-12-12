@@ -1,7 +1,7 @@
 # Assemble a single embedded page without runtime asset dependencies.
 # Concatenation order IS the script's dependency order (i18n.js first,
 # app_main.js last: top-level wiring references earlier files' functions);
-# tools/enrollment_ui/capture_flow_test.cjs parses this list at run time.
+# tests/enrollment_ui/capture_flow_test.cjs parses this list at run time.
 set(ENROLLMENT_WEB_DIR "${CMAKE_SOURCE_DIR}/web")
 set(ENROLLMENT_JS_SOURCES
     js/i18n.js
