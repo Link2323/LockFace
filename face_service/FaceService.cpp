@@ -221,6 +221,10 @@ void FaceService::FlushLearnedTemplates() {
 }
 
 void FaceService::StartTemplateLearner() {
+    if (!m_config.ema_learning) {
+        m_learner.reset();
+        return;
+    }
     {
         TemplateLearner::Hooks hooks;
         hooks.fetchTemplate = [this](const std::wstring& sid, uint32_t faceId,
@@ -256,7 +260,11 @@ void FaceService::StartTemplateLearner() {
         learning.distanceGate = m_config.learning_distance_gate;
         learning.normFloor = m_config.learning_norm_floor;
         learning.minIntervalSec = m_config.learning_min_interval_sec;
-        m_learner = std::make_unique<TemplateLearner>(learning, std::move(hooks));
+        if (m_learner) {
+            m_learner->UpdateConfig(learning);
+        } else {
+            m_learner = std::make_unique<TemplateLearner>(learning, std::move(hooks));
+        }
     }
 }
 
@@ -613,15 +621,7 @@ void FaceService::Run() {
         else if (request == ipc::MSG_CONFIG_RELOAD) {
             AppConfig reloadedConfig = LoadConfig(m_dataDir);
             m_config = std::move(reloadedConfig);
-            if (m_learner) {
-                LearningConfig learning;
-                learning.enabled = m_config.ema_learning;
-                learning.alpha = m_config.learning_alpha;
-                learning.distanceGate = m_config.learning_distance_gate;
-                learning.normFloor = m_config.learning_norm_floor;
-                learning.minIntervalSec = m_config.learning_min_interval_sec;
-                m_learner->UpdateConfig(learning);
-            }
+            StartTemplateLearner();
 
             const bool modelStateOk = m_residency.ReloadConfig(m_config);
 
