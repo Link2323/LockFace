@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <wrl/event.h>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "wtsapi32.lib")
@@ -118,37 +119,22 @@ static void ApplyWindowTheme(HWND hWnd, ICoreWebView2Controller* controller) {
     InvalidateRect(hWnd, nullptr, TRUE);
 }
 
-// ==========================================================================
-// EnvCallback
-// ==========================================================================
+using Microsoft::WRL::Callback;
 
-STDMETHODIMP EnvCallback::Invoke(HRESULT hr, ICoreWebView2Environment* env) {
-    if (FAILED(hr) || !env) {
-        FACELOGIN_ERROR(L"WebView2 environment creation failed: hr=0x%08X", hr);
-        return hr;
-    }
-    HWND hWnd = m_hWnd;
+static HRESULT OnNavigationCompleted(HWND hWnd) {
     WebviewHost* self = (WebviewHost*)GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-    if (!self) return E_FAIL;
-    env->AddRef();
-    self->m_env = env;
-
-    // Create controller
-    CtrlCallback* cb = new CtrlCallback(hWnd);
-    env->CreateCoreWebView2Controller(hWnd, cb);
+    if (self && self->m_controller) {
+        self->m_controller->put_IsVisible(TRUE);
+        self->ResizeWebView(hWnd);
+    }
     return S_OK;
 }
 
-// ==========================================================================
-// CtrlCallback
-// ==========================================================================
-
-STDMETHODIMP CtrlCallback::Invoke(HRESULT hr, ICoreWebView2Controller* ctrl) {
+static HRESULT OnControllerCreated(HWND hWnd, HRESULT hr, ICoreWebView2Controller* ctrl) {
     if (FAILED(hr) || !ctrl) {
         FACELOGIN_ERROR(L"WebView2 controller creation failed: hr=0x%08X", hr);
         return hr;
     }
-    HWND hWnd = m_hWnd;
     WebviewHost* self = (WebviewHost*)GetWindowLongPtrW(hWnd, GWLP_USERDATA);
     if (!self) return E_FAIL;
     ctrl->AddRef();
@@ -156,7 +142,7 @@ STDMETHODIMP CtrlCallback::Invoke(HRESULT hr, ICoreWebView2Controller* ctrl) {
     // Created hidden: the controller's composition surface has no frame until
     // the browser paints the first document, and over this already-visible
     // window that surface reads as black between the white startup fill and
-    // the content. NavCompletedCallback reveals it with content ready.
+    // the content. The navigation handler reveals it with content ready.
     ctrl->put_IsVisible(FALSE);
     ctrl->get_CoreWebView2(&self->m_webview);
 
@@ -238,26 +224,33 @@ STDMETHODIMP CtrlCallback::Invoke(HRESULT hr, ICoreWebView2Controller* ctrl) {
     }
     self->m_webview->NavigateToString(facelogin::Utf8ToWstr(htmlContent).c_str());
 
-    NavCompletedCallback* navCb = new NavCompletedCallback(hWnd);
+    auto navCb = Callback<ICoreWebView2NavigationCompletedEventHandler>(
+        [hWnd](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) {
+            return OnNavigationCompleted(hWnd);
+        });
     EventRegistrationToken navToken;
-    self->m_webview->add_NavigationCompleted(navCb, &navToken);
-    navCb->Release();  // the registration holds the owning reference
+    self->m_webview->add_NavigationCompleted(navCb.Get(), &navToken);
 
     self->ResizeWebView(hWnd);
     return S_OK;
 }
 
-// ==========================================================================
-// NavCompletedCallback
-// ==========================================================================
-
-STDMETHODIMP NavCompletedCallback::Invoke(ICoreWebView2*,
-                                          ICoreWebView2NavigationCompletedEventArgs*) {
-    WebviewHost* self = (WebviewHost*)GetWindowLongPtrW(m_hWnd, GWLP_USERDATA);
-    if (self && self->m_controller) {
-        self->m_controller->put_IsVisible(TRUE);
-        self->ResizeWebView(m_hWnd);
+static HRESULT OnEnvironmentCreated(HWND hWnd, HRESULT hr, ICoreWebView2Environment* env) {
+    if (FAILED(hr) || !env) {
+        FACELOGIN_ERROR(L"WebView2 environment creation failed: hr=0x%08X", hr);
+        return hr;
     }
+    WebviewHost* self = (WebviewHost*)GetWindowLongPtrW(hWnd, GWLP_USERDATA);
+    if (!self) return E_FAIL;
+    env->AddRef();
+    self->m_env = env;
+
+    // Create controller
+    auto cb = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+        [hWnd](HRESULT result, ICoreWebView2Controller* ctrl) {
+            return OnControllerCreated(hWnd, result, ctrl);
+        });
+    env->CreateCoreWebView2Controller(hWnd, cb.Get());
     return S_OK;
 }
 
@@ -457,9 +450,12 @@ LRESULT WebviewHost::HandleMessage(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
         // the one that counts, no matter who launched us.
         SetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", nullptr);
 
-        EnvCallback* cb = new EnvCallback(hWnd);
+        auto cb = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+            [hWnd](HRESULT result, ICoreWebView2Environment* env) {
+                return OnEnvironmentCreated(hWnd, result, env);
+            });
         CreateCoreWebView2EnvironmentWithOptions(
-            nullptr, wv2DataDir.empty() ? nullptr : wv2DataDir.c_str(), nullptr, cb);
+            nullptr, wv2DataDir.empty() ? nullptr : wv2DataDir.c_str(), nullptr, cb.Get());
         return 0;
     }
     case WM_GETMINMAXINFO: {
