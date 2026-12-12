@@ -181,6 +181,7 @@ function previewFixture(initialFrame = 'jpeg-a') {
     '../../web/js/preview.js'), 'utf8'), context);
   const preview = context.createPreview({ host: {
     StartPreview: () => state.startOk, SetPreviewSize() {},
+    StopPreview() { state.stops = (state.stops || 0) + 1; },
     ReconnectPreview() { state.reconnects++; return state.reconnectOk; },
     GetPreviewHealth() {
       if (state.healthError) throw new Error('health bridge unavailable');
@@ -369,6 +370,37 @@ test('reconnect uses native teardown once and waits for a new decoded frame', ()
   assert.equal(p.error.hidden, true);
 });
 
+test('sustained source loss releases preview and a single click covers USB startup', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.frameAgeMs = 999; p.health();
+  assert.equal(p.state.stops, undefined);
+  p.state.frameAgeMs = 1000; p.health();
+  assert.equal(p.state.stops, 1);
+  assert.equal(p.error.hidden, false);
+  assert.equal(p.state.reconnects, 0);
+  p.state.reconnectOk = false;
+  p.preview.reconnect(); p.flush();
+  assert.equal(p.reconnect.disabled, true);
+  p.state.reconnectOk = true;
+  p.flush(); p.load();
+  assert.equal(p.state.reconnects, 2);
+  assert.equal(p.error.hidden, true);
+});
+
+test('stopping preview cancels queued USB retries even if their timer fires late', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.frameAgeMs = 1000; p.health();
+  p.state.reconnectOk = false;
+  p.preview.reconnect(); p.flush();
+  const queued = p.callbacks();
+  assert.equal(queued.length, 1);
+  p.preview.stopLoop();
+  queued[0]();
+  assert.equal(p.state.reconnects, 1);
+});
+
 test('failed reconnect remains retryable, including a failed initial camera start', () => {
   const p = previewFixture();
   p.state.startOk = false; p.preview.restartPreview();
@@ -376,6 +408,7 @@ test('failed reconnect remains retryable, including a failed initial camera star
   p.state.reconnectOk = false;
   p.preview.reconnect(); p.flush();
   assert.equal(p.state.reconnects, 1);
+  p.state.now += 3000; p.flush();
   assert.equal(p.reconnect.disabled, false);
   assert.equal(p.error.hidden, false);
   p.state.reconnectOk = true;

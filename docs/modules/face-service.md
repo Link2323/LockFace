@@ -71,6 +71,8 @@ SFace 正式运行导出已移除 174 个 initializer graph inputs，保留权�
 
 所有运行期相机路径使用 DirectShow。锁屏预载只枚举设备并准备图骨架，不激活设备；设备仅在认证请求或用户启动预览后激活。worker 在 MTA，Enrollment 预览在 UI STA；DirectShow COM 初始化和释放必须留在同一线程。改动相机生命周期时要覆盖 Session 0 与桌面预览。
 
+USB 重新插入后，指示灯亮起时设备可能尚未出现在 DirectShow 列表中。收到认证请求后若枚举不到目标，worker 在本轮预算的前半段（当前为 2.5 秒）每隔 200ms 重新枚举。找到目标后即进入激活流程，仍按配置的 DevicePath 匹配，不延长认证截止时间。预载不等待。可用 `CameraLifecycleTest --test-missing-device` 检查设备持续缺席时的等待和失败路径。
+
 图骨架可预载设备无关的软件 AVI Decompressor 和 MJPEG Decompressor。激活后按已读取的当前输入类型选择：YUY2 优先直接连接 capture → AVI Decompressor → RGB24 SampleGrabber，MJPG 优先使用系统 MJPEG Decompressor 直接连接；未选中的转换器在 Run 前移除。转换器不可用、其他输入类型或直接连接失败时删除可选滤镜并使用原 Intelligent Connect。回退先断开两段连接的双方，清理失败则初始化失败，不切换设备。预载不绑定设备、不连接相机引脚或启动采集。初始化日志以 `(AVI direct)`、`(MJPEG direct)` 或 `(Intelligent Connect)` 标记实际路径。2026-10-19 重新安装后 16 轮锁屏均使用 MJPEG direct 并通过；此前回退、掉线与活体拒绝的相关性尚未完成因果验证，详见 [调查记录](../work/completed/camera-startup-investigation.md)。
 
 当前 warmup 使用 10 ms 轮询。首帧、预载耗时和相机直接连接的历史实验与验收记录见 [性能调查](../work/completed/sface-performance.md) 和 [相机启动调查](../work/completed/camera-startup-investigation.md)。这些历史验收不能替代后续相机路径改动的安装后锁屏验收。

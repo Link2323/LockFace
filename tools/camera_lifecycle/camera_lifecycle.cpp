@@ -31,6 +31,7 @@ struct Options {
     int singleCycleNumber = 0;
     std::wstring devicePath;
     bool listDevices = false;
+    bool testMissingDevice = false;
 };
 
 struct ProcessMetrics {
@@ -54,6 +55,8 @@ bool ParseOptions(int argc, wchar_t** argv, Options& options) {
         const std::wstring arg = argv[i];
         if (arg == L"--list-devices") {
             options.listDevices = true;
+        } else if (arg == L"--test-missing-device") {
+            options.testMissingDevice = true;
         } else if (arg == L"--device" && i + 1 < argc) {
             options.devicePath = argv[++i];
         } else if (arg == L"--mode" && i + 1 < argc) {
@@ -259,7 +262,8 @@ bool RunChildCycle(const Options& options, int cycle) {
 
 void Usage() {
     std::cerr << "usage: CameraLifecycleTest --mode inproc|child --cycles N --settle-ms N [--device PATH]\n"
-                 "       CameraLifecycleTest --list-devices (enumeration only)\n";
+                 "       CameraLifecycleTest --list-devices (enumeration only)\n"
+                 "       CameraLifecycleTest --test-missing-device\n";
 }
 
 } // namespace
@@ -276,6 +280,19 @@ int wmain(int argc, wchar_t** argv) {
     struct ComScope {
         ~ComScope() { facelogin::WebcamCaptureDS::ShutdownCOM(); }
     } comScope;
+    if (options.testMissingDevice) {
+        using namespace std::chrono_literals;
+        facelogin::WebcamCaptureDS camera;
+        constexpr auto missing = L"LockFace-test-nonexistent-device";
+        if (camera.Preload(missing)) return 1;
+        const auto start = Clock::now();
+        if (camera.Initialize(640, 480, missing, start + 2500ms)) return 1;
+        const auto elapsed = Clock::now() - start;
+        std::cout << "missing_device_ms="
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
+                  << "\n";
+        return !camera.IsInitialized() && elapsed >= 2300ms && elapsed < 3s ? 0 : 1;
+    }
     if (options.listDevices) {
         for (const auto& device : Enumerate()) {
             std::wcout << device.friendlyName << L'\n' << device.devicePath << L'\n';

@@ -362,11 +362,6 @@ int RunAuthenticationWorker(HANDLE parentToWorker, HANDLE workerToParent) {
         return ERROR_FILE_NOT_FOUND;
     }
     bool cameraReady = false;
-    const auto initializeCamera = [&camera, &cameraReady, &config]() {
-        if (cameraReady) return true;
-        cameraReady = camera->Initialize(640, 480, config.cameraDevice);
-        return cameraReady;
-    };
 
     const auto releaseCamera = [&camera, &cameraReady]() {
         if (!cameraReady) return;
@@ -416,7 +411,12 @@ int RunAuthenticationWorker(HANDLE parentToWorker, HANDLE workerToParent) {
 
     const auto authStart = std::chrono::steady_clock::now();
     const auto cameraStart = authStart;
-    if (!initializeCamera()) {
+    // USB devices may still be enumerating after a manual retry. Reserve
+    // the second half of the original budget for activation and inference.
+    const auto budget = std::chrono::seconds(config.authTimeoutSeconds);
+    cameraReady = camera->Initialize(640, 480, config.cameraDevice,
+                                     authStart + std::chrono::milliseconds(budget) / 2);
+    if (!cameraReady) {
         channel.Write(MessageType::AuthFailed, command.requestId,
                       auth_worker::EncodeWString(L"摄像头不可用"));
         FACELOGIN_ERROR(L"Auth worker camera initialization failed");

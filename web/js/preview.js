@@ -53,8 +53,7 @@ function createPreview(deps) {
   }
 
   // JPEG/version equality says nothing about source freshness: a stationary
-  // scene may encode identically. Query only small local host metadata here;
-  // no service IPC or camera lifecycle operation runs from this watchdog.
+  // scene may encode identically. Only native source age can trigger teardown.
   function checkHealth(expected) {
     if (!viewing || generation !== expected) return;
     var timeoutMs = camReady ? staleAfterMs : startupTimeoutMs;
@@ -82,6 +81,14 @@ function createPreview(deps) {
           // A native resume can fail after lock/minimize. Once that pause has
           // ended, an off camera needs an action rather than quiet waiting.
           showError(true);
+        } else if (health.hasFrame === true && health.frameAgeMs >= 1000 &&
+                   consentGranted && canReconnect()) {
+          // Allow a brief stall to recover. Release a dead graph on the UI
+          // thread and invalidate pending decodes until a manual reconnect.
+          H.StopPreview();
+          stopLoop();
+          showError(false);
+          return;
         } else if (health.frameAgeMs >= (health.hasFrame === false ? startupTimeoutMs : timeoutMs) ||
                    now() - lastTransportAt >= timeoutMs ||
                    ((!camReady || decoding) && now() - lastDecodedAt >= timeoutMs)) {
@@ -401,16 +408,27 @@ function createPreview(deps) {
     button.disabled = true;
     button.textContent = lfT('preview_reconnecting');
     // Let the pending state paint before synchronous native camera work.
-    reconnectTimer = setTimeout(function() {
+    var deadline = now() + 3000;
+    var attempts = 0;
+    reconnectTimer = setTimeout(function attempt() {
       if (generation !== expected || !consentGranted) return;
-      if (!canReconnect()) {
+      if (!canReconnect() || now() >= deadline) {
         reconnecting = false;
-        showError(false);
+        showError(attempts > 0);
         return;
       }
       var status = beginPreviewStatus();
       var ok = false;
-      try { ok = H.ReconnectPreview() === true; } catch(e) {}
+      try {
+        ok = H.ReconnectPreview() === true;
+        // Each native call already covers ~800ms. Yield between calls so
+        // navigation and consent changes can cancel the remaining attempts.
+        if (!ok && ++attempts < 3 && now() + 200 < deadline &&
+            !JSON.parse(H.GetPreviewHealth()).paused) {
+          reconnectTimer = setTimeout(attempt, 200);
+          return;
+        }
+      } catch(e) {}
       reconnecting = false;
       if (ok) beginLoop(status);
       else { status.failed(); showError(true); }

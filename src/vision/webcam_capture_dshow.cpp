@@ -1,4 +1,5 @@
 #include "webcam_capture_dshow.h"
+#include <thread>
 #include "../common/logger.h"
 #include <oaidl.h>
 #include <oleauto.h>
@@ -158,7 +159,8 @@ bool WebcamCaptureDS::FindMoniker(const std::wstring& devicePath,
     // back in enumeration ~10 s after that). Falling back to the first
     // moniker then silently put a DIFFERENT camera on the auth critical path
     // — two guaranteed empty-scene failures per cold boot — so an absent
-    // configured camera now fails fast into the existing "摄像头不可用"
+    // configured camera fails after any caller-supplied enumeration window
+    // with the existing "摄像头不可用"
     // report; only a host with no camera configured at all may take the
     // first device.
     ComPtr<IMoniker> match;
@@ -228,10 +230,15 @@ bool WebcamCaptureDS::BindMoniker(IMoniker* pMoniker, ComPtr<IBaseFilter>& filte
 }
 
 bool WebcamCaptureDS::FindCamera(const std::wstring& devicePath,
-                                 ComPtr<IBaseFilter>& filter) {
+                                 ComPtr<IBaseFilter>& filter,
+                                 std::chrono::steady_clock::time_point enumerationDeadline) {
     ComPtr<IMoniker> moniker;
-    if (!FindMoniker(devicePath, moniker)) {
-        return false;
+    while (!FindMoniker(devicePath, moniker)) {
+        // Re-enumerate only. Never repeat activation or change the device.
+        using namespace std::chrono;
+        if (steady_clock::now() + milliseconds(200) >= enumerationDeadline) return false;
+        std::this_thread::sleep_for(milliseconds(200));
+        if (steady_clock::now() >= enumerationDeadline) return false;
     }
     return BindMoniker(moniker.Get(), filter);
 }
@@ -614,7 +621,8 @@ void WebcamCaptureDS::DiscardPreload() {
 }
 
 bool WebcamCaptureDS::Initialize(int preferredWidth, int preferredHeight,
-                                 const std::wstring& devicePath) {
+                                 const std::wstring& devicePath,
+                                 std::chrono::steady_clock::time_point enumerationDeadline) {
     if (m_initialized) return true;
 
     m_width  = preferredWidth;
@@ -652,7 +660,7 @@ bool WebcamCaptureDS::Initialize(int preferredWidth, int preferredHeight,
         ShutdownCOM();
         return false;
     }
-    if (!m_pCapture && !FindCamera(devicePath, m_pCapture)) {
+    if (!m_pCapture && !FindCamera(devicePath, m_pCapture, enumerationDeadline)) {
         FACELOGIN_ERROR(L"DS: no camera found — check if camera is connected and "
                         L"drivers are installed.");
         DiscardPreload();

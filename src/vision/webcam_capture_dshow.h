@@ -23,6 +23,7 @@
 #include <strmif.h>
 #include <uuids.h>
 #include <wrl/client.h>
+#include <chrono>
 
 #include "camera_types.h"
 
@@ -93,7 +94,8 @@ public:
     // devicePath: optional stable symbolic link of the camera to use.
     // Empty (default) = first enumerated device.
     bool Initialize(int preferredWidth = 1280, int preferredHeight = 720,
-                    const std::wstring& devicePath = L"");
+                    const std::wstring& devicePath = L"",
+                    std::chrono::steady_clock::time_point enumerationDeadline = {});
     // Preload the device-independent halves of a later Initialize():
     // registry-level device enumeration (resolving the target moniker) and
     // the graph skeleton (FilterGraph + SampleGrabber + Null Renderer, with
@@ -164,7 +166,8 @@ private:
     bool BindMoniker(IMoniker* pMoniker,
                      Microsoft::WRL::ComPtr<IBaseFilter>& filter);
     bool FindCamera(const std::wstring& devicePath,
-                    Microsoft::WRL::ComPtr<IBaseFilter>& filter);
+                    Microsoft::WRL::ComPtr<IBaseFilter>& filter,
+                    std::chrono::steady_clock::time_point enumerationDeadline);
     // Device-independent graph construction (FilterGraph/SampleGrabber/Null
     // Renderer); AttachCapture adds the capture filter, negotiates the
     // format, connects the pins and queries IMediaControl.
