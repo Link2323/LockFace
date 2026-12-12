@@ -46,6 +46,7 @@ function createNavigation(deps) {
       try { H.StopPreview(); } catch(e) {}
     }
 
+    deps.onLeave();
     showScreen(name);
 
     var allTabs = document.querySelectorAll('.tabs span');

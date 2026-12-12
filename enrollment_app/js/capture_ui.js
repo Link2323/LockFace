@@ -35,7 +35,7 @@ function createCaptureCtl(deps) {
 // Cam-screen capture UI: button modes, progress, the per-angle poll loop and
 // the post-capture branch to the password/append flows. deps: {host,
 // showBanner, setCaption, captureCtl, switchTab, showScreen, previewCtl,
-// showAppendScreen, showRefreshPrompt}.
+// showAppendScreen, query}.
 function createCaptureUi(deps) {
   var H = deps.host;
   var showBanner = deps.showBanner, setCaption = deps.setCaption;
@@ -43,7 +43,6 @@ function createCaptureUi(deps) {
   var switchTab = deps.switchTab, showScreen = deps.showScreen;
   var previewCtl = deps.previewCtl;
   var showAppendScreen = deps.showAppendScreen;
-  var showRefreshPrompt = deps.showRefreshPrompt;
   // Optional so the capture-machine tests can build this module standalone;
   // the real page always passes the consent gate's ensure().
   var requireConsent = deps.requireConsent || function() { return true; };
@@ -102,12 +101,19 @@ function createCaptureUi(deps) {
           if (previewCtl.restartPreview()) onCapture(true);
         })) return;
 
+    deps.query('cam', beginCapture);
+  }
+
+  function beginCapture(snapshot) {
+    if (previewCtl.hasError()) {
+      showBanner('cam', lfT('preview_reconnect_before_capture'), 'error');
+      return;
+    }
     var prog = document.getElementById('cap-progress');
 
     // Pre-check face slot limit for single-angle mode.
     // Multi-angle always allowed (server replaces old faces via ClearFacesForAccount).
-    var faceCount = 0;
-    try { faceCount = H.GetFaceCount(); } catch(e) {}
+    var faceCount = snapshot.faces.length;
     var multi = false;
     try { multi = document.getElementById('chk-multi-angle').checked; } catch(e) {}
     if (!multi && faceCount >= 3) {
@@ -125,7 +131,7 @@ function createCaptureUi(deps) {
     // Single-angle append: capture the FIRST MISSING angle, not always the
     // front. First enrollment (no faces) -> front angle.
     try {
-      var firstAngle = multi ? 0 : pickMissingAngle(faceCount);
+      var firstAngle = multi ? 0 : pickMissingAngle(snapshot.faces);
       captureCtl.begin(multi, firstAngle);
       captureAngleSequence(firstAngle, angles);
     } catch(e) {
@@ -138,13 +144,9 @@ function createCaptureUi(deps) {
   // For a single-angle append, pick the FIRST missing angle (正面/左转/右转)
   // based on the labels of faces already enrolled. Old records labeled 脸N
   // carry no angle info -> fall back to the front angle.
-  function pickMissingAngle(faceCount) {
-    if (faceCount <= 0) return 0;
+  function pickMissingAngle(arr) {
     var have = {};
-    try {
-      var arr = JSON.parse(H.GetFacesJson());
-      for (var i = 0; i < arr.length; i++) if (arr[i].label) have[arr[i].label] = true;
-    } catch(e) {}
+    for (var i = 0; i < arr.length; i++) if (arr[i].label) have[arr[i].label] = true;
     return captureCtl.firstMissingAngle(have);
   }
 
@@ -262,27 +264,18 @@ function createCaptureUi(deps) {
     hideCaptureProgress();
     setCaption(lfT("ready"));
 
+    deps.query('cam', chooseSaveScreen);
+  }
+
+  function chooseSaveScreen(snapshot) {
     previewCtl.stopLoop();
     H.StopPreview();
-
-    // 1.3.0: branch by whether the current account already has faces.
-    // First enrollment -> password page; already enrolled -> append page
-    // (no password needed — the session identity is the proof).
-    var faceCount = 0;
-    try { faceCount = H.GetFaceCount(); } catch(e) {}
-
+    var faceCount = snapshot.faces.length;
     if (faceCount > 0) {
-      // If the record is a stale account-type one (state 1: MSA→local,
-      // state 2: local→MSA), block the append path — AddFace would keep
-      // the stale password. Route to the refresh prompt instead.
-      try {
-        var st = JSON.parse(H.CheckAccountTypeChanged()).state;
-        if (st === 1 || st === 2) {
-          switchTab('faces');
-          showRefreshPrompt(st);
-          return;
-        }
-      } catch(e) {}
+      if (snapshot.state === 1 || snapshot.state === 2) {
+        switchTab('faces'); // The faces loader owns the refresh prompt.
+        return;
+      }
       showAppendScreen(faceCount, captureCtl.isMultiAngle());
       return;
     }

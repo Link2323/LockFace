@@ -49,22 +49,20 @@ bool EnrollmentAccounts::SaveTemplates(const std::vector<EnrollmentTemplate>& te
     return confirmed;
 }
 
-int EnrollmentAccounts::GetFaceCount() {
+std::string EnrollmentAccounts::AccountSnapshotJson() const {
     enrollment::Snapshot account;
-    return QueryAccount(account) ? static_cast<int>(account.faces.size()) : 0;
-}
-
-std::string EnrollmentAccounts::GetFacesJson() {
-    enrollment::Snapshot account;
-    if (!QueryAccount(account)) return "[]";
+    if (!QueryAccount(account)) return R"({"ok":false})";
+    const auto change = AccountChangeFor(account);
     std::ostringstream js;
-    js << "[";
+    js << "{\"ok\":true,\"state\":" << change.state;
+    if (change.state == 2) js << ",\"upn\":\"" << JsonEscapeUtf8(change.currentUpn) << "\"";
+    js << ",\"faces\":[";
     for (size_t i = 0; i < account.faces.size(); ++i) {
         if (i) js << ",";
         js << "{\"id\":" << account.faces[i].id << ",\"label\":\""
            << JsonEscapeUtf8(account.faces[i].label) << "\"}";
     }
-    js << "]";
+    js << "]}";
     return js.str();
 }
 
@@ -102,12 +100,11 @@ bool EnrollmentAccounts::RenameFace(int faceId, const std::wstring& label) {
     return confirmed;
 }
 
-EnrollmentAccounts::AccountChange EnrollmentAccounts::ReadAccountChange() {
+EnrollmentAccounts::AccountChange EnrollmentAccounts::AccountChangeFor(const enrollment::Snapshot& account) const {
     AccountChange change;
     const auto current = session_identity::ReadSessionIdentity();
     if (current.accountType != "local" && current.accountType != "msa") return change;
-    enrollment::Snapshot account;
-    if (!QueryAccount(account) || !account.found) return change;
+    if (!account.found) return change;
     change.currentUpn = current.upn;
     change.faces = account.faces.size();
     if (current.accountType == "local" && session_identity::HasUpn(account.upn)) change.state = 1;
@@ -115,15 +112,9 @@ EnrollmentAccounts::AccountChange EnrollmentAccounts::ReadAccountChange() {
     return change;
 }
 
-int EnrollmentAccounts::GetAccountTypeChanged() { return ReadAccountChange().state; }
-
-std::string EnrollmentAccounts::CheckAccountTypeChanged() {
-    const auto change = ReadAccountChange();
-    if (change.state == 0) return "{\"state\":0}";
-    std::string json = "{\"state\":" + std::to_string(change.state) +
-        ",\"faces\":" + std::to_string(change.faces);
-    if (change.state == 2) json += ",\"upn\":\"" + JsonEscapeUtf8(change.currentUpn) + "\"";
-    return json + "}";
+int EnrollmentAccounts::GetAccountTypeChanged() {
+    enrollment::Snapshot account;
+    return QueryAccount(account) ? AccountChangeFor(account).state : 0;
 }
 
 bool EnrollmentAccounts::UpdateIdentity(const enrollment::Snapshot& account,

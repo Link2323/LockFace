@@ -30,17 +30,17 @@ function buildEnrollmentApp(deps) {
                                   }});
   var captureCtl = createCaptureCtl({timers: timers});
   var consent = createConsentGate({host: H, previewCtl: previewCtl, ui: ui,
-    onWithdraw: function() { captureUi.resetCaptureUi(); }});
-  var nav = createNavigation({host: H, captureCtl: captureCtl,
+    onWithdraw: function() { accountRefresh.cancel(); captureUi.resetCaptureUi(); }});
+  var nav = createNavigation({host: H, onLeave: function() { accountRefresh.cancel(); }, captureCtl: captureCtl,
                               previewCtl: previewCtl, showBanner: ui.showBanner,
                               showConsentRequired: consent.showConsentRequired});
-  var accountRefresh = createAccountRefreshModule({host: H, showBanner: ui.showBanner,
+  var accountRefresh = createAccountRefreshModule({host: H, timers: timers, showBanner: ui.showBanner,
                                                    withBusy: ui.withBusy});
   var faces = createFacesModule({host: H, showBanner: ui.showBanner,
                                  showAppModal: ui.showAppModal,
                                  escapeHtml: ui.escapeHtml,
                                  switchTab: nav.switchTab,
-                                 checkAccountRefresh: accountRefresh.check});
+                                 query: accountRefresh.query, checkAccountRefresh: accountRefresh.check});
   var enrollSave = createEnrollSaveModule({host: H, showBanner: ui.showBanner,
                                            setCaption: ui.setCaption,
                                            withBusy: function(buttons, spinner, work) {
@@ -57,7 +57,7 @@ function buildEnrollmentApp(deps) {
                                    previewCtl: previewCtl,
                                    requireConsent: consent.ensure,
                                    showAppendScreen: enrollSave.showAppendScreen,
-                                   showRefreshPrompt: accountRefresh.showRefreshPrompt});
+                                   query: accountRefresh.query});
   var settings = createSettingsModule({host: H, showBanner: ui.showBanner,
                                        previewCtl: previewCtl,
                                        guardCurrent: consent.guardCurrent,
@@ -173,7 +173,7 @@ consoleApp.ui.bindEnterKey('refresh-pass', 'refresh-confirm', consoleApp.account
 
     // If the account was converted from MSA→local with a stale record, surface
     // the refresh prompt at startup (before the camera preview takes over).
-    setTimeout(consent.guardCurrent(function() { accountRefresh.check(); }), 150);
+    setTimeout(consent.guardCurrent(function() { if (nav.tab() === "cam" && !captureCtl.isActive()) accountRefresh.startup(); }), 150);
 
     // First-run camera picker: if config has no camera_device AND multiple
     // cameras exist, prompt the user to choose one. Fresh installs (or users

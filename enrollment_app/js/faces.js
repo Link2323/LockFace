@@ -12,10 +12,19 @@ function createFacesModule(deps) {
   var checkAccountRefresh = deps.checkAccountRefresh;
 
   function loadFaces() {
-    checkAccountRefresh();  // prompt to refresh a stale MSA→local record if present
+    var list = document.getElementById('face-list');
+    list.textContent = lfT('account_query_loading');
+    document.getElementById('faces-count').textContent = '';
+    deps.query('faces', render, function() {
+      list.textContent = lfT('account_query_failed');
+    });
+  }
+
+  function render(snapshot) {
+    checkAccountRefresh(snapshot);
     try {
-      var faces = JSON.parse(H.GetFacesJson());
-      var count = H.GetFaceCount();
+      var faces = snapshot.faces;
+      var count = faces.length;
       var list = document.getElementById('face-list');
       document.getElementById('faces-count').textContent = lfT("faces_count", {count: count});
       try { document.getElementById('faces-user').textContent = H.GetUsername(); } catch(e) {}
@@ -39,8 +48,10 @@ function createFacesModule(deps) {
   }
 
   function goAddFace() {
-    var faceCount = 0;
-    try { faceCount = H.GetFaceCount(); } catch(e) {}
+    deps.query('faces', function(snapshot) { chooseMode(snapshot.faces.length); });
+  }
+
+  function chooseMode(faceCount) {
     var multi = false;
     try { multi = document.getElementById('chk-multi-angle').checked; } catch(e) {}
 

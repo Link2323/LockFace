@@ -98,6 +98,7 @@ EnrollmentWizard::~EnrollmentWizard() {
     StopPreview();
     // The bounded pipe request owns no camera/COM objects. Keep the controller
     // and service client alive until its final status has been published.
+    if (m_accountQuery.valid()) m_accountQuery.wait();
     if (m_configSaveThread.joinable()) m_configSaveThread.join();
 }
 
@@ -587,8 +588,22 @@ bool EnrollmentWizard::SaveEnrollmentImpl(const std::wstring& password,
     return acknowledged;
 }
 
-int EnrollmentWizard::GetFaceCount() { return m_accounts->GetFaceCount(); }
-std::string EnrollmentWizard::GetFacesJson() { return m_accounts->GetFacesJson(); }
+bool EnrollmentWizard::BeginAccountQuery() {
+    // Only the UI thread touches the future. The worker reads immutable account
+    // dependencies and never calls WebView2 or accesses camera objects.
+    if (m_accountQuery.valid()) return false;
+    m_accountQuery = std::async(std::launch::async, [this] {
+        return m_accounts->AccountSnapshotJson();
+    });
+    return true;
+}
+
+std::string EnrollmentWizard::PollAccountQuery() {
+    if (!m_accountQuery.valid()) return R"({"ok":false})";
+    if (m_accountQuery.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) return {};
+    return m_accountQuery.get();
+}
+
 bool EnrollmentWizard::SaveEnrollmentAppend(const std::wstring& label) {
     return SaveEnrollmentImpl(L"", label, true);
 }
@@ -603,7 +618,6 @@ bool EnrollmentWizard::RenameFace(int faceId, const std::wstring& label) {
     return m_accounts->RenameFace(faceId, label);
 }
 std::string EnrollmentWizard::GetAccountSaveStatus() const { return m_accounts->GetSaveStatus(); }
-std::string EnrollmentWizard::CheckAccountTypeChanged() { return m_accounts->CheckAccountTypeChanged(); }
 bool EnrollmentWizard::RefreshAccountIdentity(const std::wstring& password) {
     return m_accounts->RefreshAccountIdentity(password);
 }

@@ -26,15 +26,43 @@ function createAccountRefreshModule(deps) {
     for (var i = 0; i < reloadListeners.length; i++) reloadListeners[i]();
   }
 
-  function checkAccountRefresh() {
-    var s = 0, faces = 0, upn = '';
-    try {
-      var j = JSON.parse(H.CheckAccountTypeChanged());
-      s = j.state;
-      faces = j.faces || 0;
-      upn = j.upn || '';
-    } catch(e) { return; }
-    if (s === 1 || s === 2) showRefreshPrompt(s, faces, upn);
+  // One native request at a time. A superseded read is drained before a
+  // fresh read starts, so writes and tab changes cannot reuse an old snapshot.
+  var pending = null;
+  function cancel() { pending = null; }
+  function query(tab, done, failed) {
+    var job = pending = {};
+    var started = false;
+    function poll() {
+      if (pending !== job) return;
+      var data;
+      try {
+        if (!started) started = H.BeginAccountQuery();
+        var result = H.PollAccountQuery();
+        if (!started || !result) {
+          deps.timers.setTimeout(poll, 40);
+          return;
+        }
+        data = JSON.parse(result);
+      } catch (e) { data = null; }
+      pending = null;
+      if (!data || !data.ok || !Array.isArray(data.faces)) {
+        if (failed) failed();
+        showBanner(tab, lfT('account_query_failed'), 'error');
+        return;
+      }
+      done(data);
+    }
+    poll();
+  }
+
+  function checkAccountRefresh(data) {
+    if (data.state === 1 || data.state === 2)
+      showRefreshPrompt(data.state, data.faces.length, data.upn || '');
+  }
+
+  function startup() {
+    if (!pending) query('cam', checkAccountRefresh);
   }
 
   function showRefreshPrompt(state, faces, upn) {
@@ -114,7 +142,7 @@ function createAccountRefreshModule(deps) {
   }
 
   return {
-    check: checkAccountRefresh,
+    check: checkAccountRefresh, query: query, cancel: cancel, startup: startup,
     showRefreshPrompt: showRefreshPrompt,
     onRefreshConfirm: onRefreshConfirm,
     onRefreshDismiss: onRefreshDismiss,

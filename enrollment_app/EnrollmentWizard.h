@@ -9,6 +9,7 @@
 #include <string>
 #include <memory>
 #include <thread>
+#include <future>
 #include <mutex>
 #include <atomic>
 #include <chrono>
@@ -64,10 +65,8 @@ public:
 
     // Multi-face management (1.3.0). The current account can enroll several
     // faces; each save appends one face instead of replacing the old one.
-    // Number of faces enrolled for the current account (0 = not enrolled).
-    int GetFaceCount();
-    // JSON list of the current account's faces: [{"id":1,"label":"脸1"},...]
-    std::string GetFacesJson();
+    bool BeginAccountQuery();
+    std::string PollAccountQuery();
     // Append a new face for the current account without re-entering a password
     // (identity proven by the session token SID). label may be empty.
     bool SaveEnrollmentAppend(const std::wstring& label = L"");
@@ -84,24 +83,11 @@ public:
     bool RenameFace(int faceId, const std::wstring& label);
     std::string GetAccountSaveStatus() const;
 
-    // Account-type change detection (symmetric MSA ↔ local conversions).
-    // Windows keeps the same SID when a user converts their account between a
-    // Microsoft account (MSA) and a local account, so the stored record is
-    // matched by SID but may carry stale identity/password from the previous
-    // account type:
-    //   MSA→local:  record UPN still an MSA email, password is the old MSA one.
-    //   local→MSA:  record UPN empty (local-era), password is the old local one.
-    // JSON for JS: {"state":0} | {"state":1,"faces":N} |
-    // {"state":2,"faces":N,"upn":"user@mail.com"}, where state 0 = normal /
-    // nothing to refresh, 1 = stale MSA→local record detected, 2 = stale
-    // local→MSA record detected (current session is an MSA but the record
-    // UPN is empty or differs from the current email).
-    std::string CheckAccountTypeChanged();
     // Validate the CURRENT password, then rewrite the stale record IN PLACE
     // (preserving all faces): state 1 clears the old MSA UPN (local account),
     // state 2 writes the current MSA email; both refresh username/SID and
     // re-encrypt the password via DPAPI. Refuses (returns false) unless a
-    // stale record was detected (CheckAccountTypeChanged state != 0) and the
+    // stale record was detected (account snapshot state != 0) and the
     // password validates.
     bool RefreshAccountIdentity(const std::wstring& password);
 
@@ -258,6 +244,7 @@ private:
 
     session_identity::SessionIdentity m_identity;
     EnrollmentServiceClient m_serviceClient;
+    std::future<std::string> m_accountQuery;
     std::wstring m_dataDir;
 };
 

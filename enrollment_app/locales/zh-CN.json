@@ -85,6 +85,8 @@
   "incorrect_password_enter_your_windows_sign_in": "密码错误，请确认是你的 Windows 登录密码。",
   "no_faces_enrolled_open_enroll_to_get": "尚未录入人脸。切换到“录入”页开始录入。",
   "delete": "删除",
+  "account_query_failed": "无法读取账户信息，请检查 LockFace 服务后重试。",
+  "account_query_loading": "正在读取账户信息…",
   "unable_to_load_faces": "读取人脸失败: ",
   "replace_existing_faces": "覆盖重录？",
   "replace_faces": "覆盖重录",

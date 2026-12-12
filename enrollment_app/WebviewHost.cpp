@@ -682,8 +682,8 @@ void WebviewHost::EnableCustomFrame() {
         if (res) *res = MakeStr(m_wizard->GetLatestFrameAndFaces(version)); \
     }) \
     X(GetCameraList, 21, if (res) *res = MakeStr(m_wizard->GetCameraList())) \
-    X(GetFaceCount, 22, if (res) *res = MakeInt(m_wizard->GetFaceCount())) \
-    X(GetFacesJson, 23, if (res) *res = MakeStr(m_wizard->GetFacesJson())) \
+    X(BeginAccountQuery, 22, if (res) *res = MakeBool(m_wizard->BeginAccountQuery())) \
+    X(PollAccountQuery, 23, if (res) *res = MakeStr(m_wizard->PollAccountQuery())) \
     X(SaveEnrollmentAppend, 24, { \
         std::wstring label = OptionalArg(p, 0); /* face label */ \
         if (res) *res = MakeBool(m_wizard->SaveEnrollmentAppend(label)); \
@@ -700,7 +700,6 @@ void WebviewHost::EnableCustomFrame() {
         std::wstring label = OptionalArg(p, 0); \
         if (res) *res = MakeBool(m_wizard->RenameFace(p->rgvarg[1].lVal, label)); \
     }) \
-    X(CheckAccountTypeChanged, 28, if (res) *res = MakeStr(m_wizard->CheckAccountTypeChanged())) \
     X(RefreshAccountIdentity, 29, { \
         /* Single argument (password), so rgvarg[0] is it — no reverse-order */ \
         /* ambiguity. Same access pattern as ValidatePassword. */ \

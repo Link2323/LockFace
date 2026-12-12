@@ -98,7 +98,11 @@ function page(overrides) {
     CaptureFaceSamples() { return true; },
     GetCaptureStatus: () => JSON.stringify(state.status),
     CancelCapture() {},
-    GetFacesJson() { calls.facesJson++; return JSON.stringify([{ id: 1, label: 'test-face' }]); },
+    BeginAccountQuery() { calls.facesJson++; return true; },
+    PollAccountQuery() {
+      return JSON.stringify({ok: true, state: 0,
+        faces: Array.from({length: host.GetFaceCount()}, (_, i) => ({id: i+1, label: 'test-face'}))});
+    },
     GetConfig: () => JSON.stringify(state.config),
     BeginConfigSave(json) { calls.setConfig.push(json); return true; },
     GetConfigSaveStatus: () => 'saved'
@@ -1599,3 +1603,39 @@ test('language changes persist through the host and report failure without chang
   assert.match(p.element('language-status').textContent, /Unable to save language/);
   assert.equal(p.element('language-row-zh-CN').getAttribute('aria-checked'), 'true');
 });
+
+test('a single delayed account read drives the list and count', () => {
+  let ready = false;
+  const p = page({host: {PollAccountQuery: () => ready ?
+    JSON.stringify({ok: true, state: 0, faces: [{id: 7, label: 'snapshot'}]}) : ''}});
+  p.app.faces.load();
+  assert.equal(p.element('faces-count').textContent, '');
+  ready = true;
+  Array.from(p.timeouts.values()).at(-1)();
+  assert.equal(p.calls.facesJson, 1);
+  assert.match(p.element('face-list').innerHTML, /snapshot/);
+  assert.match(p.element('faces-count').textContent, /1/);
+});
+
+test('failed reads are distinct from an empty account and block capture', () => {
+  const p = page({host: {PollAccountQuery: () => '{"ok":false}'}});
+  p.app.faces.load();
+  assert.equal(p.element('face-list').textContent, p.context.lfT('account_query_failed'));
+  p.context.onCapture();
+  assert.equal(p.app.captureCtl.isActive(), false);
+});
+
+for (const action of ['withdraw', 'navigate']) {
+  test('late account query cannot start capture after ' + action, () => {
+    let ready = false;
+    const p = page({host: {PollAccountQuery: () => ready ? '{"ok":true,"faces":[]}' : ''}});
+    p.context.onCapture();
+    const finish = Array.from(p.timeouts.values()).at(-1);
+    assert.equal(p.calls.facesJson, 1);
+    if (action === 'withdraw') p.app.consent.withdraw();
+    else p.app.nav.switchTab('settings');
+    ready = true;
+    finish();
+    assert.equal(p.app.captureCtl.isActive(), false);
+  });
+}

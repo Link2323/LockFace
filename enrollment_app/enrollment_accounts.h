@@ -22,15 +22,13 @@ public:
     bool SaveTemplates(const std::vector<EnrollmentTemplate>& templates,
                        const std::wstring& password, const std::wstring& label,
                        bool append, EnrollmentSaveOutcome& outcome);
-    int GetFaceCount();
-    std::string GetFacesJson();
+    std::string AccountSnapshotJson() const;
     bool DeleteFace(int faceId);
     bool ClearAllFaces();
     bool WithdrawConsent();
     bool RenameFace(int faceId, const std::wstring& label);
     std::string GetSaveStatus() const { return m_saveStatus; }
     int GetAccountTypeChanged();
-    std::string CheckAccountTypeChanged();
     bool RefreshAccountIdentity(const std::wstring& password);
     bool ClearStaleAccountUpn();
     bool AutoRepairEmptyUpnOnStartup();
@@ -44,7 +42,7 @@ private:
         size_t faces = 0;
         std::wstring currentUpn;
     };
-    AccountChange ReadAccountChange();
+    AccountChange AccountChangeFor(const enrollment::Snapshot& account) const;
     bool QueryAccount(enrollment::Snapshot& account) const;
     bool UpdateIdentity(const enrollment::Snapshot& account, const std::wstring& upn,
                         const std::vector<uint8_t>& password = {});

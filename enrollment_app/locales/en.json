@@ -85,6 +85,8 @@
   "incorrect_password_enter_your_windows_sign_in": "Incorrect password. Enter your Windows sign-in password.",
   "no_faces_enrolled_open_enroll_to_get": "No faces enrolled. Open Enroll to get started.",
   "delete": "Delete",
+  "account_query_failed": "Unable to read account information. Check the LockFace service and try again.",
+  "account_query_loading": "Loading account…",
   "unable_to_load_faces": "Unable to load faces: ",
   "replace_existing_faces": "Replace existing faces?",
   "replace_faces": "Replace faces",

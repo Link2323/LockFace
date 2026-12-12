@@ -668,13 +668,13 @@ void TestAccountMutationOutcomes(const fs::path& dataDir) {
     facelogin::EnrollmentAccounts accounts(dataDir.wstring(), identity, client);
     Check(!accounts.RenameFace(faceId, L"renamed") && accounts.GetSaveStatus() == "failed",
           "rename requires a verified service and never falls back to direct disk writes");
-    Check(store.LoadDatabase() && store.GetUsers()[0].faces[0].label == L"original" && accounts.GetFacesJson() == "[]",
+    Check(store.LoadDatabase() && store.GetUsers()[0].faces[0].label == L"original" && accounts.AccountSnapshotJson() == R"({"ok":false})",
           "unavailable service cannot change the persisted label or expose stored metadata");
     Check(!accounts.DeleteFace(-1) && accounts.GetSaveStatus() == "failed",
           "failed validation clears a preceding persisted outcome");
-    Check(!accounts.DeleteFace(faceId) && accounts.GetSaveStatus() == "failed" && accounts.GetFaceCount() == 0,
+    Check(!accounts.DeleteFace(faceId) && accounts.GetSaveStatus() == "failed",
           "missing service cannot acknowledge deletion or change the database");
-    Check(!accounts.ClearAllFaces() && accounts.GetSaveStatus() == "failed" && accounts.GetFaceCount() == 0,
+    Check(!accounts.ClearAllFaces() && accounts.GetSaveStatus() == "failed",
           "missing service leaves withdrawal incomplete and retryable");
 }
 
