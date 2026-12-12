@@ -69,7 +69,7 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 `LockFaceConsole.exe` 是管理员运行的 Win32 + WebView2 应用。`EnrollmentWizard` 负责预览、采样和录入流程，协调采样、配置与账户模块调用；`WebviewHost` 把后端通过 `IDispatch` 暴露给嵌入的 `index.html`。
 
-账户列表、补录角度和采集后的去向均通过 `BeginAccountQuery` 和 `PollAccountQuery` 异步读取。一次查询使用同一份账户元数据计算人脸列表、数量和账户转换状态。失败时显示读取错误并停止当前操作。切换页面或撤回同意会丢弃未完成的回调。后台线程只查询账户和会话信息，窗口销毁前等待查询结束。
+账户列表、补录角度和采集后的去向均通过 `BeginAccountQuery` 和 `PollAccountQuery` 异步读取。一次查询使用同一份账户元数据计算人脸列表、数量和账户转换状态。失败时显示读取错误并停止当前操作。切换页面或撤回同意会丢弃未完成的回调。首次后台查询在无撤回待办时一并检查历史机器 SID 和空 MSA UPN，必要时调用一次身份更新并使用服务确认的快照。窗口销毁前等待查询结束。
 
 注册端的 Windows 会话查询与密码验证集中在 `session_identity.*`；`service_client.*` 管理数据库重载、配置重载和学习状态查询的管道连接、等待及 ACK；`log_viewer.*` 管理四个固定日志来源的读取、旧 UTF-16 兼容和清空。这三者组成 `facelogin_enrollment_support` 静态库，供 Console 与独立测试使用，不依赖 WebView2、相机或推理模型。
 

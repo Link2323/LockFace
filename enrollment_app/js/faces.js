@@ -48,7 +48,13 @@ function createFacesModule(deps) {
   }
 
   function goAddFace() {
-    deps.query('faces', function(snapshot) { chooseMode(snapshot.faces.length); });
+    deps.query('faces', function(snapshot) {
+      render(snapshot);
+      if (snapshot.state === 0) chooseMode(snapshot.faces.length);
+    }, function() {
+      document.getElementById('face-list').textContent = lfT('account_query_failed');
+      document.getElementById('faces-count').textContent = '';
+    });
   }
 
   function chooseMode(faceCount) {

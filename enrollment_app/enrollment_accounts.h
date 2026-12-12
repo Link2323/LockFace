@@ -10,7 +10,7 @@ struct EnrollmentSaveOutcome {
     bool persisted = false;
 };
 
-// UI-thread account operations. The SYSTEM service owns database access;
+// Mutations run on the UI thread. The background snapshot only uses immutable dependencies. The SYSTEM service owns database access;
 // only account metadata is returned. No existing template or password is read.
 class EnrollmentAccounts {
 public:
@@ -21,28 +21,24 @@ public:
     bool SaveTemplates(const std::vector<EnrollmentTemplate>& templates,
                        const std::wstring& password, const std::wstring& label,
                        bool append, EnrollmentSaveOutcome& outcome);
-    std::string AccountSnapshotJson() const;
+    std::string AccountSnapshotJson(bool repair = false) const;
     bool DeleteFace(int faceId);
     bool ClearAllFaces();
     bool WithdrawConsent();
     bool RenameFace(int faceId, const std::wstring& label);
     std::string GetSaveStatus() const { return m_saveStatus; }
-    int GetAccountTypeChanged();
     bool RefreshAccountIdentity(const std::wstring& password);
     bool ClearStaleAccountUpn();
-    bool AutoRepairEmptyUpnOnStartup();
-    // Rewrites this session user's record when it carries a non-user SID (the
-    // machine SID a pre-fix build stored where computer name == user name).
-    bool AutoRepairMachineSidOnStartup();
 
 private:
     struct AccountChange {
         int state = 0;
-        size_t faces = 0;
         std::wstring currentUpn;
     };
     AccountChange AccountChangeFor(const enrollment::Snapshot& account) const;
     bool QueryAccount(enrollment::Snapshot& account) const;
+    bool WriteIdentity(const enrollment::Snapshot& account, const std::wstring& upn,
+                       const std::vector<uint8_t>& password, enrollment::Snapshot& saved) const;
     bool UpdateIdentity(const enrollment::Snapshot& account, const std::wstring& upn,
                         const std::vector<uint8_t>& password = {});
     std::string m_saveStatus = "failed";

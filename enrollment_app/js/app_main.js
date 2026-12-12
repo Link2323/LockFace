@@ -57,7 +57,7 @@ function buildEnrollmentApp(deps) {
                                    previewCtl: previewCtl,
                                    requireConsent: consent.ensure,
                                    showAppendScreen: enrollSave.showAppendScreen,
-                                   query: accountRefresh.query});
+                                   query: function(tab, done) { accountRefresh.query(tab, consent.guardCurrent(done)); }});
   var settings = createSettingsModule({host: H, showBanner: ui.showBanner,
                                        previewCtl: previewCtl,
                                        guardCurrent: consent.guardCurrent,

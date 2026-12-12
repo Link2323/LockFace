@@ -99,31 +99,6 @@ public:
     // Returns false unless the record is in state 1.
     bool ClearStaleAccountUpn();
 
-    // One-shot startup repair: if the current session is an MSA (per
-    // ResolveSessionUpn) but the stored record for THIS session's SID still
-    // has an empty UPN, write the resolved MSA email in place — preserving
-    // username, SID, faces and the stored (already DPAPI-encrypted) password.
-    //
-    // Scope is deliberately narrow: only the current session user's own
-    // record, and only when its UPN is empty. A non-empty but DIFFERENT UPN
-    // may be a genuine re-binding (a user who switched Microsoft accounts) and
-    // is left to RefreshAccountIdentity, which requires a password check.
-    //
-    // Without this, accounts enrolled while GetUserNameExW returned 1332
-    // (no UPN) carry an empty UPN forever: the lock-screen credential then
-    // packs with domain\username instead of routing through CloudAP, and
-    // the account-type check keeps flagging a phantom local→MSA conversion.
-    // Returns true iff a record was actually modified.
-    bool AutoRepairEmptyUpnOnStartup();
-
-    // Repair records whose SID is not a user account SID — the machine SID a
-    // pre-fix build resolved on machines where computer name == user name
-    // (upstream #24). Rewrites them with the authoritative session token SID
-    // so appends/re-enrollments/identity refreshes stop being refused. Same
-    // rules as AutoRepairEmptyUpnOnStartup: only the current session user's
-    // own record, best-effort, never fatal.
-    bool AutoRepairMachineSidOnStartup();
-
     // Configuration
     std::string GetConfig() const;
     // Apply local settings on the UI thread; wait for service ACK off-thread.
@@ -244,6 +219,7 @@ private:
 
     session_identity::SessionIdentity m_identity;
     EnrollmentServiceClient m_serviceClient;
+    bool m_firstAccountQuery = true;
     std::future<std::string> m_accountQuery;
     std::wstring m_dataDir;
 };

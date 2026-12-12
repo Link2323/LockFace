@@ -592,8 +592,11 @@ bool EnrollmentWizard::BeginAccountQuery() {
     // Only the UI thread touches the future. The worker reads immutable account
     // dependencies and never calls WebView2 or accesses camera objects.
     if (m_accountQuery.valid()) return false;
-    m_accountQuery = std::async(std::launch::async, [this] {
-        return m_accounts->AccountSnapshotJson();
+    const bool repair = m_firstAccountQuery;
+    m_firstAccountQuery = false;
+    m_accountQuery = std::async(std::launch::async, [this, repair] {
+        return m_accounts->AccountSnapshotJson(repair &&
+            PrivacyWithdrawal().Read() == PrivacyWithdrawalState::None);
     });
     return true;
 }
@@ -622,8 +625,6 @@ bool EnrollmentWizard::RefreshAccountIdentity(const std::wstring& password) {
     return m_accounts->RefreshAccountIdentity(password);
 }
 bool EnrollmentWizard::ClearStaleAccountUpn() { return m_accounts->ClearStaleAccountUpn(); }
-bool EnrollmentWizard::AutoRepairEmptyUpnOnStartup() { return m_accounts->AutoRepairEmptyUpnOnStartup(); }
-bool EnrollmentWizard::AutoRepairMachineSidOnStartup() { return m_accounts->AutoRepairMachineSidOnStartup(); }
 
 // ============================================================================
 // Camera device enumeration

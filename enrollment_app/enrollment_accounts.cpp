@@ -49,9 +49,25 @@ bool EnrollmentAccounts::SaveTemplates(const std::vector<EnrollmentTemplate>& te
     return confirmed;
 }
 
-std::string EnrollmentAccounts::AccountSnapshotJson() const {
+std::string EnrollmentAccounts::AccountSnapshotJson(bool repair) const {
     enrollment::Snapshot account;
     if (!QueryAccount(account)) return R"({"ok":false})";
+    if (repair && account.found) {
+        // Repair a legacy machine SID and/or an empty MSA UPN in one request.
+        // Never overwrite a different user SID or a non-empty UPN.
+        const auto sid = session_identity::GetCurrentProcessUserSid();
+        const bool repairSid = !sid.empty() && sid != account.sid &&
+            session_identity::SidIsUserAccount(sid) && !session_identity::SidIsUserAccount(account.sid);
+        const auto current = session_identity::ReadSessionIdentity();
+        const bool repairUpn = (account.sid == sid || repairSid) && account.upn.empty() &&
+            current.accountType == "msa" && !current.upn.empty();
+        if (repairSid || repairUpn) {
+            enrollment::Snapshot saved;
+            if (!WriteIdentity(account, repairUpn ? current.upn : account.upn, {}, saved))
+                return R"({"ok":false})";
+            account = std::move(saved);
+        }
+    }
     const auto change = AccountChangeFor(account);
     std::ostringstream js;
     js << "{\"ok\":true,\"state\":" << change.state;
@@ -106,20 +122,13 @@ EnrollmentAccounts::AccountChange EnrollmentAccounts::AccountChangeFor(const enr
     if (current.accountType != "local" && current.accountType != "msa") return change;
     if (!account.found) return change;
     change.currentUpn = current.upn;
-    change.faces = account.faces.size();
     if (current.accountType == "local" && session_identity::HasUpn(account.upn)) change.state = 1;
     else if (current.accountType == "msa" && account.upn != current.upn) change.state = 2;
     return change;
 }
 
-int EnrollmentAccounts::GetAccountTypeChanged() {
-    enrollment::Snapshot account;
-    return QueryAccount(account) ? AccountChangeFor(account).state : 0;
-}
-
-bool EnrollmentAccounts::UpdateIdentity(const enrollment::Snapshot& account,
-    const std::wstring& upn, const std::vector<uint8_t>& password) {
-    m_saveStatus = "failed";
+bool EnrollmentAccounts::WriteIdentity(const enrollment::Snapshot& account,
+    const std::wstring& upn, const std::vector<uint8_t>& password, enrollment::Snapshot& saved) const {
     if (!account.found) return false;
     enrollment::Request request;
     request.operation = enrollment::Operation::UpdateIdentity;
@@ -128,44 +137,31 @@ bool EnrollmentAccounts::UpdateIdentity(const enrollment::Snapshot& account,
     request.username = m_identity.username;
     request.upn = upn;
     request.encryptedPassword = password;
+    return !request.sid.empty() && m_serviceClient.AccountRequest(request, saved);
+}
+
+bool EnrollmentAccounts::UpdateIdentity(const enrollment::Snapshot& account,
+    const std::wstring& upn, const std::vector<uint8_t>& password) {
     enrollment::Snapshot saved;
-    const bool confirmed = !request.sid.empty() && m_serviceClient.AccountRequest(request, saved);
+    const bool confirmed = WriteIdentity(account, upn, password, saved);
     m_saveStatus = confirmed ? "saved" : "failed";
     return confirmed;
 }
 
 bool EnrollmentAccounts::RefreshAccountIdentity(const std::wstring& password) {
-    const int state = GetAccountTypeChanged();
-    if (!state || password.empty() || !session_identity::ValidatePassword(m_identity, password)) return false;
+    enrollment::Snapshot account;
+    if (password.empty() || !QueryAccount(account)) return false;
+    const auto change = AccountChangeFor(account);
+    if (!change.state || !session_identity::ValidatePassword(m_identity, password)) return false;
     std::vector<uint8_t> encrypted;
     if (!m_serviceClient.ProtectPassword(password, encrypted)) return false;
-    enrollment::Snapshot account;
-    if (!QueryAccount(account)) return false;
-    return UpdateIdentity(account, state == 2 ? session_identity::ResolveSessionUpn() : L"", encrypted);
+    return UpdateIdentity(account, change.state == 2 ? change.currentUpn : L"", encrypted);
 }
 
 bool EnrollmentAccounts::ClearStaleAccountUpn() {
-    if (GetAccountTypeChanged() != 1) return false;
     enrollment::Snapshot account;
-    if (!QueryAccount(account) || account.upn.find(L'@') == std::wstring::npos) return false;
+    if (!QueryAccount(account) || AccountChangeFor(account).state != 1 ||
+        account.upn.find(L'@') == std::wstring::npos) return false;
     return UpdateIdentity(account, L"");
-}
-
-bool EnrollmentAccounts::AutoRepairEmptyUpnOnStartup() {
-    const auto current = session_identity::ReadSessionIdentity();
-    if (current.accountType != "msa" || current.upn.empty()) return false;
-    enrollment::Snapshot account;
-    if (!QueryAccount(account) || !account.found || !account.upn.empty() ||
-        account.sid != session_identity::GetCurrentProcessUserSid()) return false;
-    return UpdateIdentity(account, current.upn);
-}
-
-bool EnrollmentAccounts::AutoRepairMachineSidOnStartup() {
-    const auto sid = session_identity::GetCurrentProcessUserSid();
-    if (sid.empty() || !session_identity::SidIsUserAccount(sid)) return false;
-    enrollment::Snapshot account;
-    if (!QueryAccount(account) || !account.found || account.sid == sid ||
-        session_identity::SidIsUserAccount(account.sid)) return false;
-    return UpdateIdentity(account, account.upn);
 }
 } // namespace facelogin
