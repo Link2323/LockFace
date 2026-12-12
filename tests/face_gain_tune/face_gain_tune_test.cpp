@@ -558,6 +558,101 @@ void TestNoFaceDarkRecovery() {
           "AE takeover and gain together obey the total two-write limit");
 }
 
+void TestDarkReconnect() {
+    StateFile file;
+    auto cfg = Config(file);
+    Sensor sensor;
+    auto knobs = sensor.Knobs();
+    float recovered = -1;
+    int samples = 0;
+    const auto scene = [&](DarkSceneSample& sample) {
+        sample = sensor.exposure == -4 ? DarkSceneSample{2, ++samples % 2 ? -1.0f : 14.0f}
+                                       : DarkSceneSample{8, 60};
+        return true;
+    };
+    Check(RecoverSceneDarkness(knobs, scene, noCancel, recovered, cfg) == 1 &&
+          sensor.exposure == -3 && recovered == 60 && sensor.gainWrites.empty(),
+          "intermittent faint detections do not starve dark reconnect recovery");
+    sensor = Sensor{};
+    const auto black = [](DarkSceneSample& sample) { sample = {2, -1}; return true; };
+    Check(RecoverSceneDarkness(knobs, black, noCancel, recovered, cfg) == 2 &&
+          sensor.exposure == -3 && recovered < 0 && sensor.gainWrites.size() == 1,
+          "covered lens stays within two writes and never gets a second long exposure");
+    TuneKnobState saved;
+    Check(!LoadTuneKnobState(file.path, saved), "no-face rescue never persists a blind write");
+    sensor = Sensor{};
+    const auto face = [&](float& luma) {
+        if (sensor.exposure == -4) return false; // too dark to track through a gain write
+        luma = 62;
+        return true;
+    };
+    Check(TuneFaceExposure(14, knobs, face, noCancel, cfg) == 1 &&
+          sensor.exposure == -3 && sensor.gainWrites.empty(),
+          "barely detectable dark face gets photons before tracking is lost");
+}
+
+void TestDarkReconnectAtExposureLimit() {
+    StateFile file;
+    Sensor sensor;
+    sensor.exposure = -2;
+    sensor.gain = 63;
+    bool manual = true;
+    int autoWrites = 0;
+    auto knobs = sensor.Knobs();
+    knobs.exposureRange = [](long& lo, long& hi, long& step) {
+        lo = -11; hi = -2; step = 1; return true;
+    };
+    knobs.exposureIsManual = [&](bool& value) { value = manual; return true; };
+    knobs.exposureSetAuto = [&](long v) {
+        ++autoWrites;
+        manual = false;
+        return v == -2;
+    };
+    auto cfg = Config(file);
+    TuneWriteTracker round;
+    cfg.writes = &round;
+    const auto measure = [&](float& value) { value = manual ? 18.0f : 76.0f; return true; };
+    Check(TuneFaceExposure(18, knobs, measure, noCancel, cfg) == 1 &&
+          !manual && autoWrites == 1 && sensor.gainWrites.empty(),
+          "dark manual maximum after reconnect restarts AE and confirms face brightness");
+    TuneKnobState saved;
+    Check(LoadTuneKnobState(file.path, saved) && saved.hasExposureMode && !saved.exposureManual,
+          "confirmed AE recovery preserves automatic mode");
+    manual = true;
+    TuneFaceExposure(18, knobs, measure, noCancel, cfg);
+    Check(autoWrites == 1, "late correction cannot restart AE twice in the same round");
+    round = {};
+    float recovered = -1;
+    const auto scene = [&](DarkSceneSample& sample) {
+        sample = manual ? DarkSceneSample{2, -1} : DarkSceneSample{20, 76};
+        return true;
+    };
+    Check(RecoverSceneDarkness(knobs, scene, noCancel, recovered, cfg) == 1 &&
+          autoWrites == 2 && recovered == 76, "AE restores detection even without a face box");
+    round = {};
+    manual = true;
+    TuneFaceExposure(70, knobs, measure, noCancel, cfg);
+    Check(autoWrites == 2, "normal manual face retains its mode");
+    const auto lost = [](float&) { return false; };
+    Check(SaveTuneKnobState(file.path, knobs), "seed manual checkpoint before interrupted AE");
+    Check(TuneFaceExposure(31, knobs, lost, noCancel, cfg) == 1 &&
+          autoWrites == 3 && LoadTuneKnobState(file.path, saved) && saved.exposureManual,
+          "lost face during AE settling cannot overwrite the manual checkpoint");
+    round = {};
+    manual = true;
+    knobs.exposureSetAuto = [&](long) { ++autoWrites; return false; };
+    Check(TuneFaceExposure(18, knobs, measure, noCancel, cfg) == 0 &&
+          autoWrites == 4 && manual, "unsupported AE does not claim a sensor write");
+    round = {};
+    Check(TuneFaceExposure(18, knobs, measure, [] { return true; }, cfg) == 0 &&
+          autoWrites == 4, "cancelled recovery cannot change mode");
+    sensor.exposure = -4;
+    knobs.exposureSetAuto = [&](long v) { manual = false; return v == -4; };
+    Check(RecoverSceneDarkness(knobs, scene, noCancel, recovered, cfg) == 1 &&
+          !manual && recovered == 76 && sensor.exposure == -4,
+          "severe reconnect darkness retries metering before walking manual exposure");
+}
+
 void TestShortExposurePolicy() {
     StateFile file;
     Sensor sensor;
@@ -925,6 +1020,8 @@ int main(int argc, char** argv) {
     TestDarkSceneEvidence();
     TestBrightSceneEvidence();
     TestNoFaceDarkRecovery();
+    TestDarkReconnect();
+    TestDarkReconnectAtExposureLimit();
     TestConsecutiveDarkUnlocks();
     TestMeasuredGainConvergesWithMargin();
     TestUnconfirmedProgressIsNotSaved();

@@ -109,6 +109,12 @@ struct GainTuneConfig {
     // below the driver's range min is unenforceable and ignored (a driver
     // with absolute-µs units degrades to the uncapped legacy behavior).
     long exposureUpCapValue = -4;
+    // Below this face level tracking can disappear during a gain settle.
+    // Allow one 1/8 s exposure step at the usual 1/16 s ceiling.
+    static constexpr float criticalFaceLuma = 25.0f;
+    static constexpr float criticalShadowLuma = 10.0f;
+    static constexpr float autoRecoveryFaceLuma = 35.0f;
+    static constexpr long rescueExposure = -3;
     // When non-empty, in-band observations AND settled tuning progress persist
     // the current {exposure, gain} combo here. Hosts replay it at camera
     // init (LoadTuneKnobState + ApplyTuneKnobState). The driver intermittently
@@ -199,6 +205,10 @@ struct TuneWriteTracker {
     bool wrote = false;
     TuneKnobState lastWritten;
     float lastSettledLuma = -1.0f;
+    // Only for this authentication round. Do not spend another two
+    // settle windows on an ineffective gain increase before binding.
+    bool gainUpUnresponsive = false;
+    bool autoRecoveryAttempted = false;
 };
 
 inline TuneKnobState ReadTuneKnobState(const SensorKnobs& knobs) {
@@ -666,6 +676,37 @@ inline bool ConfirmPendingFaceTune(const SensorKnobs& knobs,
     return true;
 }
 
+// At the normal frame-rate cap, a severely underexposed subject can vanish
+// before a gain write settles. Only allow the adjacent 1/8 s manual setting.
+inline bool CanRescueExposure(const SensorKnobs& knobs, const GainTuneConfig& cfg) {
+    long mn = 0, mx = 0, step = 0, cur = 0;
+    return cfg.exposureUpCapValue == cfg.rescueExposure - 1 &&
+        knobs.exposureRange && knobs.exposureGet && knobs.exposureSet &&
+        knobs.exposureRange(mn, mx, step) && step == 1 &&
+        mn <= cfg.exposureUpCapValue && mx >= cfg.rescueExposure &&
+        knobs.exposureGet(cur) && cur == cfg.exposureUpCapValue;
+}
+
+// After a USB reset even maximum manual exposure can produce a dark image.
+// With near-black frames, walking from the frame-rate cap to the device
+// limit before trying AE can consume the entire authentication budget.
+// Call only for a confirmed manual mode and verify on fresh frames.
+inline bool RestartDarkAutoExposure(const SensorKnobs& knobs,
+                                    const std::function<bool()>& isCancelled,
+                                    const GainTuneConfig& cfg, bool critical) {
+    long mn = 0, mx = 0, step = 0, cur = 0;
+    if ((cfg.writes && cfg.writes->autoRecoveryAttempted) || !knobs.exposureSetAuto ||
+        !knobs.exposureGet || !knobs.exposureRange ||
+        !knobs.exposureRange(mn, mx, step) || mn > mx || step <= 0 ||
+        !knobs.exposureGet(cur) || cur < mn || cur > mx ||
+        (cur != mx && !(critical && mn < 0 && cur >= cfg.exposureUpCapValue)) ||
+        isCancelled()) return false;
+    if (cfg.writes) cfg.writes->autoRecoveryAttempted = true;
+    if (!knobs.exposureSetAuto(cur)) return false;
+    FACELOGIN_INFO(L"Dark recovery: restarted AE at manual exposure %ld (limit %ld)", cur, mx);
+    return true;
+}
+
 // Core entry: firstLuma is an already-measured face luma. In-band scenes
 // are a no-op unless there is enough light to reclaim a slow exposure.
 // Returns the number of steps applied on any knob. Always logs one summary
@@ -698,7 +739,7 @@ inline int TuneFaceExposure(float firstLuma,
     wchar_t expText[96] = L"n/a";
     wchar_t gainText[96] = L"n/a";
     int steps = 0;
-    int gainDeadSteps = 0;
+    int gainDeadSteps = up && cfg.writes && cfg.writes->gainUpUnresponsive ? 2 : 0;
     bool gainTextWritten = false;
     // Write position for the next gain delta segment: the first pass
     // overwrites the "n/a" placeholder, later passes append after "; ".
@@ -715,9 +756,22 @@ inline int TuneFaceExposure(float firstLuma,
     // AE can silently cancel gain. Freeze its current exposure (without
     // lengthening it), then measure a settled face before trying gain.
     bool manual = false;
-    const bool knownManual = knobs.exposureIsManual && knobs.exposureIsManual(manual) && manual;
+    bool knownManual = knobs.exposureIsManual && knobs.exposureIsManual(manual) && manual;
+    if (knownManual && up && luma < cfg.autoRecoveryFaceLuma &&
+        RestartDarkAutoExposure(knobs, isCancelled, cfg, luma < cfg.criticalFaceLuma)) {
+        if (cfg.recovery) cfg.recovery->Arm(luma, 1);
+        float settled = -1.0f;
+        const bool confirmed = detail::SettleFace(measure, isCancelled, cfg, settled, luma, 1);
+        RecordTuneWrite(knobs, cfg);
+        if (cfg.recovery) cfg.recovery->expected = ReadTuneKnobState(knobs);
+        if (!confirmed || isCancelled()) return 1;
+        FACELOGIN_INFO(L"Dark recovery: AE face luma %.2f→%.2f", luma, settled);
+        luma = settled;
+        ++steps;
+        knownManual = false;
+    }
     bool gainFirst = up && knownManual;
-    if (up && !knownManual && knobs.exposureGet && knobs.exposureSet) {
+    if (luma < cfg.minFaceLuma && !knownManual && knobs.exposureGet && knobs.exposureSet) {
         long current = 0;
         if (knobs.exposureGet(current) && !isCancelled() && knobs.exposureSet(current)) {
             ++steps;
@@ -741,8 +795,22 @@ inline int TuneFaceExposure(float firstLuma,
             FACELOGIN_INFO(L"AE takeover unavailable — gain tuning skipped this round");
         }
     }
+    // A barely visible face may be lost before the first gain measurement.
+    // Use one exposure step while we still have a face to verify it against.
+    int rescueSteps = 0;
+    if (gainFirst && knownManual && luma < cfg.criticalFaceLuma &&
+        CanRescueExposure(knobs, cfg)) {
+        const detail::KnobTrio exposure{
+            knobs.exposureRange, knobs.exposureGet, knobs.exposureSet,
+            cfg.maxExposureBoostFraction, true, cfg.rescueExposure, false, L"exposure"};
+        rescueSteps = detail::StepKnob(exposure, true, luma, measure, isCancelled,
+                                       cfg, expText, 96, measurementValid);
+        steps += rescueSteps;
+        gainFirst = measurementValid && luma < cfg.minFaceLuma;
+    }
     int gainSteps = 0;
-    if (measurementValid && gainFirst && detail::KnobReady(knobs.gainRange, knobs.gainSet)) {
+    if (measurementValid && gainFirst && gainDeadSteps < 2 &&
+        detail::KnobReady(knobs.gainRange, knobs.gainSet)) {
         const detail::KnobTrio gain{
             knobs.gainRange, knobs.gainGet, knobs.gainSet,
             cfg.maxGainBoostFraction, false, LONG_MAX, true, L"gain"};
@@ -761,6 +829,7 @@ inline int TuneFaceExposure(float firstLuma,
     // stops overshoots and commits a permanent frame-rate penalty. Gain has
     // already had its chance to retain the shorter capture time.
     if (measurementValid && !gainBudgetPending &&
+        !(rescueSteps && luma < cfg.minFaceLuma) &&
         (luma < cfg.minFaceLuma || luma > cfg.maxFaceLuma || shorten) &&
         detail::KnobReady(knobs.exposureRange, knobs.exposureSet)) {
         const detail::KnobTrio exposure{
@@ -804,7 +873,7 @@ inline int TuneFaceExposure(float firstLuma,
         const bool gainUp = luma < cfg.targetLumaLow;
         const bool gainDown = luma > cfg.targetLumaHigh;
         const int available = cfg.maxSteps - (gainUp ? gainSteps : gainDownSteps);
-        if (!measurementValid || !(gainUp || gainDown) || gainDeadSteps >= 2 ||
+        if (!measurementValid || !(gainUp || gainDown) || (gainUp && gainDeadSteps >= 2) ||
             available <= 0 || !detail::KnobReady(knobs.gainRange, knobs.gainSet)) return;
         const detail::KnobTrio gain{
             knobs.gainRange, knobs.gainGet, knobs.gainSet,
@@ -821,6 +890,8 @@ inline int TuneFaceExposure(float firstLuma,
         steps += applied;
     };
     fineTuneGain();
+    if (cfg.writes && gainSteps > 0 && !gainDownSteps && gainDeadSteps >= 2)
+        cfg.writes->gainUpUnresponsive = true;
     // Extreme-dark fallback: the cap plus a maxed (or dead/absent) gain
     // still leave the face under minFaceLuma — the room is darker than
     // in-band can reach. Spend frame rate for photons: one uncapped
@@ -1025,7 +1096,12 @@ inline int RecoverSceneDarkness(
         DarkSceneSample sample;
         for (int f = 0; f < cfg.settleFrames; ++f) {
             if (isCancelled() || !measure(sample) || isCancelled()) return steps;
-            const bool face = std::isfinite(sample.faceLuma) && sample.faceLuma >= 0.0f;
+            // Intermittent detections at the noise floor must not keep
+            // restarting the initial scene gate. After a write, a face
+            // always needs its own stable window before handoff.
+            const bool faint = steps == 0 && sample.faceLuma < cfg.criticalFaceLuma &&
+                sample.sceneLuma >= 0 && sample.sceneLuma <= cfg.criticalShadowLuma;
+            const bool face = !faint && std::isfinite(sample.faceLuma) && sample.faceLuma >= 0.0f;
             const float luma = face ? sample.faceLuma : sample.sceneLuma;
             if (!std::isfinite(luma) || luma < 0.0f) return steps;
             if (steps == 0 && !face && luma > cfg.maxNoFaceLuma) return 0;
@@ -1067,6 +1143,21 @@ inline int RecoverSceneDarkness(
             continue;
         }
         long mn = 0, mx = 0, step = 0, cur = 0;
+        if (steps == 0 && sample.sceneLuma <= cfg.criticalShadowLuma &&
+            RestartDarkAutoExposure(knobs, isCancelled, cfg, true)) {
+            ++steps;
+            before = sample.sceneLuma;
+            continue;
+        }
+        if (sample.sceneLuma <= cfg.criticalShadowLuma && CanRescueExposure(knobs, cfg) &&
+            !isCancelled() && knobs.exposureSet(cfg.rescueExposure)) {
+            ++steps;
+            before = sample.sceneLuma;
+            lastWriteGain = false;
+            FACELOGIN_INFO(L"No-face dark recovery: rescue exposure %ld→%ld, shadow %.0f (%d/%d)",
+                           cfg.exposureUpCapValue, cfg.rescueExposure, before, steps, cfg.maxNoFaceSteps);
+            continue;
+        }
         const bool gainReady = !gainUnresponsive && knobs.gainRange && knobs.gainGet &&
             knobs.gainSet && knobs.gainRange(mn, mx, step) && knobs.gainGet(cur) &&
             mn <= mx && cur >= mn && cur < mx && step > 0;

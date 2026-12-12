@@ -458,6 +458,49 @@ void TestExpiredHostDeadlineNeverBinds() {
           "an expired host deadline cannot restart a fresh pipeline budget");
 }
 
+void TestReconnectWithIneffectiveGain(bool supportsAuto) {
+    g_minDetectLuma = 20;
+    g_padScore = 1.0f;
+    long exposure = -4, gain = 128;
+    int gainWrites = 0, bindings = 0, autoWrites = 0;
+    unsigned long long sequence = 0;
+    const auto result = Run(3,
+        [&](const std::vector<float>&, unsigned int, float, float, float) {
+            ++bindings;
+            return BindingDecision{BindingDecisionKind::Accept, {}};
+        }, [] { return false; }, [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS,
+        [] { return false; }, [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig&) {
+            callbacks.grabFrame = [&](FrameImage& frame, unsigned long long& seq) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                frame = FrameImage(160, 160);
+                const unsigned char y = autoWrites ? 76 : exposure == -4 ? 2 : exposure == -3 ? 27 : 45;
+                for (size_t i = 0; i < frame.size(); ++i) frame[i] = RgbPixel(y, y, y);
+                seq = ++sequence;
+                return true;
+            };
+            auto& knobs = callbacks.sensorKnobs;
+            knobs.exposureRange = [](long& lo, long& hi, long& step) {
+                lo = -11; hi = -2; step = 1; return true;
+            };
+            knobs.exposureGet = [&](long& value) { value = exposure; return true; };
+            knobs.exposureSet = [&](long value) { exposure = value; return true; };
+            knobs.exposureIsManual = [&](bool& manual) { manual = !autoWrites; return true; };
+            if (supportsAuto) {
+                knobs.exposureSetAuto = [&](long) { ++autoWrites; return true; };
+            }
+            knobs.gainRange = [](long& lo, long& hi, long& step) {
+                lo = 0; hi = 255; step = 1; return true;
+            };
+            knobs.gainGet = [&](long& value) { value = gain; return true; };
+            knobs.gainSet = [&](long value) { gain = value; ++gainWrites; return true; };
+        });
+    g_minDetectLuma = 0;
+    const bool controls = supportsAuto ? autoWrites == 1 && exposure == -4 && gainWrites == 0
+                                       : exposure == -2 && gainWrites == 2;
+    Check(result.outcome == AuthOutcome::Succeeded && bindings == 3 && controls,
+          "dark reconnect with inert gain leaves time for all bindings within the original deadline");
+}
+
 void TestNoFaceDarkRecovery(bool lateEntry = false, bool padPass = true,
                            int timeoutSeconds = ipc::AUTH_TIMEOUT_SECONDS,
                            bool cancelAfterWrite = false, bool backlit = false) {
