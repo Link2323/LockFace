@@ -19,51 +19,46 @@ function closeWindow() {
 //                            (faces needs accountRefresh.check on load)
 // ================================================================
 function buildEnrollmentApp(deps) {
-  var H = deps.host;
+  var {host, syncSelects} = deps;
   var timers = deps.timers || window;
-
-  var ui = createUiCommon({host: H});
-  var previewCtl = createPreview({host: H, showBanner: ui.showBanner,
-                                  beginPreviewStatus: ui.beginPreviewStatus,
-                                  canReconnect: function() {
-                                    return nav.tab() === 'cam' && !captureCtl.isActive();
-                                  }});
-  var captureCtl = createCaptureCtl({timers: timers});
-  var consent = createConsentGate({host: H, previewCtl: previewCtl, ui: ui,
-    onWithdraw: function() { accountRefresh.cancel(); captureUi.resetCaptureUi(); }});
-  var nav = createNavigation({host: H, onLeave: function() { accountRefresh.cancel(); }, captureCtl: captureCtl,
-                              previewCtl: previewCtl, showBanner: ui.showBanner,
-                              showConsentRequired: consent.showConsentRequired});
-  var accountRefresh = createAccountRefreshModule({host: H, timers: timers, showBanner: ui.showBanner,
-                                                   withBusy: ui.withBusy});
-  var faces = createFacesModule({host: H, showBanner: ui.showBanner,
-                                 showAppModal: ui.showAppModal,
-                                 escapeHtml: ui.escapeHtml,
-                                 switchTab: nav.switchTab,
-                                 query: accountRefresh.query, checkAccountRefresh: accountRefresh.check});
-  var enrollSave = createEnrollSaveModule({host: H, showBanner: ui.showBanner,
-                                           setCaption: ui.setCaption,
-                                           withBusy: function(buttons, spinner, work) {
-                                             ui.withBusy(buttons, spinner, consent.guardCurrent(work));
-                                           },
-                                           captureCtl: captureCtl,
-                                           showScreen: nav.showScreen,
-                                           previewCtl: previewCtl});
-  var captureUi = createCaptureUi({host: H, showBanner: ui.showBanner,
-                                   setCaption: ui.setCaption,
-                                   captureCtl: captureCtl,
-                                   switchTab: nav.switchTab,
-                                   showScreen: nav.showScreen,
-                                   previewCtl: previewCtl,
-                                   requireConsent: consent.ensure,
-                                   showAppendScreen: enrollSave.showAppendScreen,
-                                   query: function(tab, done) { accountRefresh.query(tab, consent.guardCurrent(done)); }});
-  var settings = createSettingsModule({host: H, showBanner: ui.showBanner,
-                                       previewCtl: previewCtl,
-                                       guardCurrent: consent.guardCurrent,
-                                       syncSelects: deps.syncSelects});
-  var logs = createLogsModule({host: H, escapeHtml: ui.escapeHtml});
-  var theme = createThemeCtl({host: H});
+  var ui = createUiCommon({host});
+  var {showBanner, setCaption, showAppModal, escapeHtml} = ui;
+  var previewCtl = createPreview({
+    host, showBanner, beginPreviewStatus: ui.beginPreviewStatus,
+    canReconnect: function() { return nav.tab() === 'cam' && !captureCtl.isActive(); }
+  });
+  var captureCtl = createCaptureCtl({timers});
+  var consent = createConsentGate({
+    host, previewCtl, ui,
+    onWithdraw: function() { accountRefresh.cancel(); captureUi.resetCaptureUi(); }
+  });
+  var nav = createNavigation({
+    host, captureCtl, previewCtl, showBanner,
+    onLeave: function() { accountRefresh.cancel(); },
+    showConsentRequired: consent.showConsentRequired
+  });
+  var {switchTab, showScreen} = nav;
+  var accountRefresh = createAccountRefreshModule({host, timers, showBanner, withBusy: ui.withBusy});
+  var faces = createFacesModule({
+    host, showBanner, showAppModal, escapeHtml, switchTab,
+    query: accountRefresh.query, checkAccountRefresh: accountRefresh.check
+  });
+  var enrollSave = createEnrollSaveModule({
+    host, showBanner, setCaption, captureCtl, showScreen, previewCtl,
+    withBusy: function(buttons, spinner, work) {
+      ui.withBusy(buttons, spinner, consent.guardCurrent(work));
+    }
+  });
+  var captureUi = createCaptureUi({
+    host, showBanner, setCaption, captureCtl, switchTab, showScreen, previewCtl,
+    requireConsent: consent.ensure, showAppendScreen: enrollSave.showAppendScreen,
+    query: function(tab, done) { accountRefresh.query(tab, consent.guardCurrent(done)); }
+  });
+  var settings = createSettingsModule({
+    host, showBanner, previewCtl, guardCurrent: consent.guardCurrent, syncSelects
+  });
+  var logs = createLogsModule({host, escapeHtml});
+  var theme = createThemeCtl({host});
 
   nav.onEnter('settings', settings.load);
   nav.onEnter('faces', faces.load);
@@ -71,19 +66,8 @@ function buildEnrollmentApp(deps) {
   accountRefresh.onChanged(faces.load);
 
   return {
-    host: H,
-    ui: ui,
-    previewCtl: previewCtl,
-    consent: consent,
-    captureCtl: captureCtl,
-    nav: nav,
-    accountRefresh: accountRefresh,
-    faces: faces,
-    enrollSave: enrollSave,
-    captureUi: captureUi,
-    settings: settings,
-    logs: logs,
-    theme: theme
+    host, ui, previewCtl, consent, captureCtl, nav, accountRefresh,
+    faces, enrollSave, captureUi, settings, logs, theme
   };
 }
 
@@ -98,39 +82,26 @@ var consoleApp = buildEnrollmentApp({
   syncSelects: customSelect.refreshAll
 });
 
-var switchTab = consoleApp.nav.switchTab,
-    onPreviewReconnect = consoleApp.previewCtl.reconnect,
-    onCapture = consoleApp.captureUi.onCapture,
-    onSave = consoleApp.enrollSave.onSave,
-    onPwdCancel = consoleApp.enrollSave.onPwdCancel,
-    onAppendConfirm = consoleApp.enrollSave.onAppendConfirm,
-    onAppendCancel = consoleApp.enrollSave.onAppendCancel,
-    goAddFace = consoleApp.faces.goAddFace,
-    onRenameFace = consoleApp.faces.onRenameFace,
-    onDeleteFace = consoleApp.faces.onDeleteFace,
-    onClearAllFaces = consoleApp.faces.onClearAllFaces,
-    onSaveSettings = consoleApp.settings.save,
-    onResetDefaults = consoleApp.settings.resetDefaults,
-    onUnlockTierInput = consoleApp.settings.onUnlockTierInput,
-    onCamPickerConfirm = consoleApp.settings.onCamPickerConfirm,
-    onCamPickerSkip = consoleApp.settings.onCamPickerSkip,
-    refreshLogs = consoleApp.logs.refresh,
-    copyLogs = consoleApp.logs.copyLogs,
-    clearLogs = consoleApp.logs.clearLogs,
-    onRefreshConfirm = consoleApp.accountRefresh.onRefreshConfirm,
-    onRefreshDismiss = consoleApp.accountRefresh.onRefreshDismiss,
-    openLicenseViewer = consoleApp.ui.openLicenseViewer,
-    closeLicenseViewer = consoleApp.ui.closeLicenseViewer,
-    showLicenseDocument = consoleApp.ui.showLicenseDocument,
-    onConsentAccept = consoleApp.consent.accept,
-    onConsentDecline = consoleApp.consent.decline,
-    onConsentStatus = consoleApp.consent.statusMenu,
-    openPrivacyNotice = consoleApp.consent.openPrivacyNotice,
-    onModalOk = consoleApp.ui.onModalOk,
-    onModalCancel = consoleApp.ui.onModalCancel,
-    onModalMid = consoleApp.ui.onModalMid,
-    toggleThemeMenu = consoleApp.theme.toggle,
-    onThemePick = consoleApp.theme.pick;
+var {switchTab} = consoleApp.nav;
+var {reconnect: onPreviewReconnect} = consoleApp.previewCtl;
+var {onCapture} = consoleApp.captureUi;
+var {onSave, onPwdCancel, onAppendConfirm, onAppendCancel} = consoleApp.enrollSave;
+var {goAddFace, onRenameFace, onDeleteFace, onClearAllFaces} = consoleApp.faces;
+var {
+  save: onSaveSettings, resetDefaults: onResetDefaults,
+  onUnlockTierInput, onCamPickerConfirm, onCamPickerSkip
+} = consoleApp.settings;
+var {refresh: refreshLogs, copyLogs, clearLogs} = consoleApp.logs;
+var {onRefreshConfirm, onRefreshDismiss} = consoleApp.accountRefresh;
+var {
+  openLicenseViewer, closeLicenseViewer, showLicenseDocument,
+  onModalOk, onModalCancel, onModalMid
+} = consoleApp.ui;
+var {
+  accept: onConsentAccept, decline: onConsentDecline,
+  statusMenu: onConsentStatus, openPrivacyNotice
+} = consoleApp.consent;
+var {toggle: toggleThemeMenu, pick: onThemePick} = consoleApp.theme;
 
 consoleApp.ui.bindEnterKey('fld-pass', 'btn-save', consoleApp.enrollSave.onSave);
 consoleApp.ui.bindEnterKey('fld-face-label', 'btn-save', consoleApp.enrollSave.onSave);
@@ -138,13 +109,7 @@ consoleApp.ui.bindEnterKey('append-face-label', 'btn-append', consoleApp.enrollS
 consoleApp.ui.bindEnterKey('refresh-pass', 'refresh-confirm', consoleApp.accountRefresh.onRefreshConfirm);
 
 (function init() {
-  var H = consoleApp.host;
-  var nav = consoleApp.nav, ui = consoleApp.ui;
-  var previewCtl = consoleApp.previewCtl, captureCtl = consoleApp.captureCtl;
-  var logs = consoleApp.logs, settings = consoleApp.settings;
-  var theme = consoleApp.theme;
-  var accountRefresh = consoleApp.accountRefresh;
-  var consent = consoleApp.consent;
+  var {host: H, nav, ui, previewCtl, captureCtl, logs, settings, theme, accountRefresh, consent} = consoleApp;
 
   // First synchronous action: the data-theme attribute must land before the
   // first paint so an explicit dark preference never flashes light.
