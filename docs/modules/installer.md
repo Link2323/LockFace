@@ -10,12 +10,13 @@
 
 | 位置 | 责任 |
 |---|---|
-| `app.go` | 安装/卸载编排、进度事件和目录选择 |
+| `app.go` | 卸载编排、进度事件和目录选择 |
+| `internal/install.go`、`deployment.go`、`install_state.go` | 安装步骤、文件暂存、注册表与服务恢复 |
 | `internal/extract.go` | 载荷枚举、文件提取、模型校验及卸载静态清单 |
 | `internal/com.go` | COM 注册/注销和目录 ACL |
 | `internal/security.go` | LockFace 注册表键 ACL |
 | `internal/scm.go` | Windows 服务控制 |
-| `internal/config.go` | 默认配置创建与选择性迁移 |
+| `internal/config.go` | 创建缺失的默认配置，保留已有配置 |
 | `frontend/src/App.vue` | 安装与卸载界面 |
 | `resources/` | 构建时载荷镜像，不是资源清单事实源 |
 
@@ -31,10 +32,14 @@
 
 - 在停止或移除现有服务前，先校验完整嵌入载荷；损坏载荷不能破坏可用安装。
 - 可执行文件写入前保护目标目录 ACL，启动 SYSTEM 服务前再次确认模型已落盘且校验通过。
-- 安装器拥有的程序数据目录限制为 SYSTEM 和 Administrators；V7 `users.dat` 密码由 SYSTEM 服务使用用户作用域 DPAPI 保护；文件 ACL 继续保护账号、人脸特征和文件完整性。V6 主库和每日备份由新版服务启动时升级。
+- 安装器拥有的程序数据目录限制为 SYSTEM 和 Administrators；V8 `users.dat` 由 SYSTEM 服务使用用户作用域 DPAPI 保护。迁移规则见 [存储契约](../contracts/users-dat.md)。
 - 服务更新前清理仍占用文件的旧服务、worker 和安装完成页控制台进程，避免覆盖失败。
 
-调整 `app.go` 顺序或 ACL 时，检查 `internal/com_test.go` 及安装器集成测试。安装目录默认也作为 `DataPath`；路径解析规则见 [`DEVELOPMENT.md`](../../DEVELOPMENT.md#sec-paths)。
+安装器在受保护的目标目录内使用随机临时目录暂存白名单载荷，校验后才停止原服务。升级保留原有 SCM 对象。文件、注册表、COM 或服务步骤失败时逆序撤销已开始的步骤，恢复安装路径、阅读确认、登录组件注册值及服务配置，按原运行状态决定是否重启。新服务达到 RUNNING 后才报告成功。应用列表项写入失败仍只告警。
+
+恢复不会还原旧 ACL，也不回放数据库、日志或已有配置。新服务无法停止时中止文件替换。恢复不完整时保留临时目录并在错误消息中显示路径。回滚仅覆盖进程内返回的错误，突然断电或进程终止后没有自动续跑机制。
+
+调整 `internal/install.go` 顺序或 ACL 时，检查 `internal/com_test.go` 及安装器集成测试。安装目录默认也作为 `DataPath`；路径解析规则见 [`DEVELOPMENT.md`](../../DEVELOPMENT.md#sec-paths)。
 
 ## 载荷机制
 

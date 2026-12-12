@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
@@ -165,65 +166,30 @@ func configureServiceRecovery(s *mgr.Service) error {
 	return nil
 }
 
-// InstallService creates (or updates) and starts the service.
-func InstallService(exePath string) error {
-	m, err := mgr.Connect()
-	if err != nil {
-		return fmt.Errorf("connect SCM: %w", err)
-	}
-	defer m.Disconnect()
-
-	// Stop an existing service before replacing its executable. Keep the SCM
-	// handle open while querying status, then close it before CreateService.
-	if existing, openErr := m.OpenService(SERVICE_NAME); openErr == nil {
-		if err := stopService(existing); err != nil {
-			existing.Close()
-			return fmt.Errorf("stop existing service: %w", err)
-		}
-		existing.Close()
-	} else if openErr != windows.ERROR_SERVICE_DOES_NOT_EXIST {
-		if openErr == windows.ERROR_SERVICE_MARKED_FOR_DELETE {
-			if err := waitForServiceGone(SERVICE_NAME); err != nil {
-				return err
-			}
-		} else {
-			return fmt.Errorf("open existing service: %w", openErr)
-		}
-	}
-
-	// Try to create. A service that disappeared asynchronously may still
-	// return 1072 once; wait for the name to become reusable and retry once.
-	s, err := createService(m, exePath)
-	if err == windows.ERROR_SERVICE_MARKED_FOR_DELETE {
-		if waitErr := waitForServiceGone(SERVICE_NAME); waitErr != nil {
-			return fmt.Errorf("wait for marked-for-delete service: %w", waitErr)
-		}
-		s, err = createService(m, exePath)
-	}
-	if err == windows.ERROR_SERVICE_EXISTS {
-		// Service already exists — open and update config.
-		s, err = m.OpenService(SERVICE_NAME)
+// Keep the old SCM object on upgrade. Only a service created by this
+// transaction may be deleted during rollback.
+func (p *previousService) install(exePath string) error {
+	var err error
+	s := p.service
+	if s == nil {
+		m, err := mgr.Connect()
 		if err != nil {
-			return fmt.Errorf("open existing service: %w", err)
+			return err
 		}
-		cfg, cfgErr := s.Config()
-		if cfgErr != nil {
-			s.Close()
-			return fmt.Errorf("get service config: %w", cfgErr)
+		defer m.Disconnect()
+		s, err = createService(m, exePath)
+		if err != nil {
+			return fmt.Errorf("create service: %w", err)
 		}
-		// EscapeArg is required on the update path for install directories with
-		// spaces; preserve this invariant when updating an existing service.
+		p.created = s
+	} else {
+		cfg := p.config
 		cfg.BinaryPathName = syscall.EscapeArg(exePath)
 		cfg.StartType = mgr.StartAutomatic
-		if cfgErr = s.UpdateConfig(cfg); cfgErr != nil {
-			s.Close()
-			return fmt.Errorf("update service config: %w", cfgErr)
+		if err = s.UpdateConfig(cfg); err != nil {
+			return fmt.Errorf("update service config: %w", err)
 		}
 	}
-	if err != nil {
-		return fmt.Errorf("create service: %w", err)
-	}
-	defer s.Close()
 
 	// Fresh create and upgrade-over-existing both land here — arm recovery
 	// on either path so an updated install heals a crashing service too.
@@ -251,5 +217,5 @@ func InstallService(exePath string) error {
 		}
 		return fmt.Errorf("start service: %w", err)
 	}
-	return nil
+	return waitState(s, svc.Running)
 }

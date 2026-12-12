@@ -47,6 +47,9 @@ func TestDeploymentRecovery(t *testing.T) {
 		for _, name := range keep {
 			putFile(t, filepath.Join(root, name), "keep")
 		}
+		if err := d.validate(); err != nil {
+			t.Fatal(err)
+		}
 		if err := d.publish(); err != nil {
 			t.Fatal(err)
 		}
@@ -90,6 +93,9 @@ func TestPartialPublishRestoresDisplacedFile(t *testing.T) {
 	putFile(t, filepath.Join(d.stage(), names[0]), "new")
 	path := filepath.Join(root, names[1])
 	putFile(t, path, "old")
+	if err := d.validate(); err == nil {
+		t.Fatal("preflight missed missing file")
+	}
 	if err := d.publish(); err == nil {
 		t.Fatal("missing staged file must fail")
 	}

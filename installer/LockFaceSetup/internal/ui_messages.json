@@ -1,4 +1,11 @@
 {
+  "恢复安装前状态": "Restoring previous installation",
+  "%s失败：%v。恢复不完整：%v。请保留 %s 并重试安装。": "%s failed: %v. Recovery incomplete: %v. Keep %s and retry setup.",
+  "%s失败：%v。已撤销本次部署。": "%s failed: %v. Deployment rolled back.",
+  "请选择有效的安装目录。": "Choose a valid installation directory.",
+  "无法读取安装前状态：%v": "Unable to read previous installation state: %v",
+  "清理临时文件": "Cleaning up temporary files",
+  "停止已有服务": "Stopping the existing service",
   "选择安装目录": "Choose installation directory",
   "开始安装": "Starting installation",
   "校验安装资源": "Checking installation resources",

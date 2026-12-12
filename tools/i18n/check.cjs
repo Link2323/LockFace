@@ -57,7 +57,7 @@ for (const [source, translated] of Object.entries(go)) {
   assert.ok(translated && !han.test(translated), source);
   assert.deepEqual(printf(source), printf(translated), source + ': Go format verbs differ');
 }
-for (const file of ['installer/LockFaceSetup/main.go', 'installer/LockFaceSetup/app.go', 'installer/LockFaceSetup/internal/scm.go', 'installer/LockFaceSetup/internal/uninstall_entry.go']) {
+for (const file of ['installer/LockFaceSetup/main.go', 'installer/LockFaceSetup/app.go', 'installer/LockFaceSetup/internal/scm.go', 'installer/LockFaceSetup/internal/install.go', 'installer/LockFaceSetup/internal/uninstall_entry.go']) {
   const tokens = read(file).match(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/g) || [];
   for (const token of tokens) {
     if (!token.startsWith('"') || !han.test(token)) continue;

@@ -57,6 +57,23 @@ func (d *deployment) replace(relative string, removeOnly bool) error {
 	return nil
 }
 
+func (d *deployment) validate() error {
+	paths := PayloadManifestRootFiles()
+	for _, name := range PayloadManifestModelFiles() {
+		paths = append(paths, filepath.Join("models", name))
+	}
+	for _, name := range paths {
+		info, err := os.Lstat(filepath.Join(d.stage(), name))
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("invalid staged payload: %s", name)
+		}
+	}
+	return nil
+}
+
 func (d *deployment) publish() error {
 	models := filepath.Join(d.root, "models")
 	if err := os.MkdirAll(models, 0755); err != nil {
