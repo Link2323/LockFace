@@ -92,6 +92,17 @@ static Ort::Env& ProcessMiniFasOrtEnv() {
     return *env;
 }
 
+static void InitializeSession(Ort::Env& env, const std::wstring& modelPath,
+                              std::unique_ptr<Ort::Session>& session,
+                              std::unique_ptr<Ort::MemoryInfo>& memoryInfo) {
+    Ort::SessionOptions options;
+    options.DisablePerSessionThreads();
+    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    session = std::make_unique<Ort::Session>(env, modelPath.c_str(), options);
+    memoryInfo = std::make_unique<Ort::MemoryInfo>(
+        Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
+}
+
 // ============================================================================
 // OnnxRecognizer
 // ============================================================================
@@ -101,15 +112,7 @@ OnnxRecognizer::~OnnxRecognizer() = default;
 bool OnnxRecognizer::Initialize(const std::wstring& modelPath) {
     m_initialized = false;
     try {
-        Ort::SessionOptions opts;
-        opts.DisablePerSessionThreads();
-        opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-
-        std::wstring wpath(modelPath.begin(), modelPath.end());
-        m_session = std::make_unique<Ort::Session>(ProcessOrtEnv(), wpath.c_str(), opts);
-
-        m_memoryInfo = std::make_unique<Ort::MemoryInfo>(
-            Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
+        InitializeSession(ProcessOrtEnv(), modelPath, m_session, m_memoryInfo);
 
         if (m_session->GetInputCount() != 1 || m_session->GetOutputCount() != 1)
             return false;
@@ -216,15 +219,7 @@ OnnxDetector::~OnnxDetector() = default;
 
 bool OnnxDetector::Initialize(const std::wstring& modelPath) {
     try {
-        Ort::SessionOptions opts;
-        opts.DisablePerSessionThreads();
-        opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-
-        std::wstring wpath(modelPath.begin(), modelPath.end());
-        m_session = std::make_unique<Ort::Session>(ProcessOrtEnv(), wpath.c_str(), opts);
-
-        m_memoryInfo = std::make_unique<Ort::MemoryInfo>(
-            Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
+        InitializeSession(ProcessOrtEnv(), modelPath, m_session, m_memoryInfo);
 
         Ort::AllocatorWithDefaultOptions alloc;
         m_inputName = m_session->GetInputNameAllocated(0, alloc).get();
@@ -493,15 +488,8 @@ bool MiniFasEvaluator::Initialize(const std::wstring& modelPath, float cropScale
     }
 
     try {
-        Ort::SessionOptions options;
-        // These small models benchmark fastest and most consistently with the
-        // separate one-thread process pool above.
-        options.DisablePerSessionThreads();
-        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        m_session = std::make_unique<Ort::Session>(ProcessMiniFasOrtEnv(),
-                                                   modelPath.c_str(), options);
-        m_memoryInfo = std::make_unique<Ort::MemoryInfo>(
-            Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
+        // MiniFASNet performs best with its separate single-thread pool.
+        InitializeSession(ProcessMiniFasOrtEnv(), modelPath, m_session, m_memoryInfo);
 
         if (m_session->GetInputCount() != 1 || m_session->GetOutputCount() != 1) {
             FACELOGIN_ERROR(L"MiniFASNet graph must have exactly one input and one output");
