@@ -1,5 +1,4 @@
 #include "dpapi_util.h"
-#include <stdexcept>
 
 namespace facelogin {
 
@@ -28,14 +27,8 @@ std::vector<uint8_t> DpapiUtil::Protect(const std::wstring& plaintext) {
 }
 
 std::vector<uint8_t> DpapiUtil::Protect(const uint8_t* data, size_t size) {
-    if (!data || size == 0) {
-        return {};
-    }
-
-    DATA_BLOB blobIn = {};
-    blobIn.pbData = const_cast<uint8_t*>(data);
-    blobIn.cbData = static_cast<DWORD>(size);
-
+    if (!data || size == 0) return {};
+    DATA_BLOB blobIn{static_cast<DWORD>(size), const_cast<uint8_t*>(data)};
     DATA_BLOB blobOut = {};
 
     if (!CryptProtectData(&blobIn, L"LockFace encrypted credential",
@@ -54,25 +47,17 @@ std::vector<uint8_t> DpapiUtil::Unprotect(const std::vector<uint8_t>& ciphertext
 }
 
 std::vector<uint8_t> DpapiUtil::Unprotect(const uint8_t* data, size_t size) {
-    if (!data || size == 0) {
-        return {};
-    }
-
-    DATA_BLOB blobIn = {};
-    blobIn.pbData = const_cast<uint8_t*>(data);
-    blobIn.cbData = static_cast<DWORD>(size);
-
+    if (!data || size == 0) return {};
+    DATA_BLOB blobIn{static_cast<DWORD>(size), const_cast<uint8_t*>(data)};
     DATA_BLOB blobOut = {};
-    LPWSTR pDesc = nullptr;
 
-    if (!CryptUnprotectData(&blobIn, &pDesc, nullptr, nullptr, nullptr,
+    if (!CryptUnprotectData(&blobIn, nullptr, nullptr, nullptr, nullptr,
                             kFlags, &blobOut)) {
         return {};
     }
 
     std::vector<uint8_t> result(blobOut.pbData, blobOut.pbData + blobOut.cbData);
 
-    if (pDesc) LocalFree(pDesc);
     SecureZeroMemory(blobOut.pbData, blobOut.cbData);
     LocalFree(blobOut.pbData);
     return result;
