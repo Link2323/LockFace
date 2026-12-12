@@ -166,7 +166,7 @@ Credential Provider 和 Enrollment 直接信任注册表 DataPath，读取不到
 - `enrollment_app/EnrollmentWizard.cpp`
 - `common/data_path.*`
 - `common/acl_util.*`
-- `face_service/FaceService.cpp`
+- `face_service/FaceService.cpp`、`face_service/request_dispatcher.cpp`、`face_service/authentication_coordinator.cpp`
 
 不要因为默认安装结果一致，就假设三组件共享同一解析实现。
 

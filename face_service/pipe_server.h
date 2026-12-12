@@ -56,6 +56,8 @@ public:
     // OVERLAPPED operation to complete.
     bool WriteMessage(const std::wstring& message);
 
+    bool SendAcknowledgedMessage(const std::wstring& message, const wchar_t* expectedAck);
+
     // Disconnect current client (allows a new client to connect).
     void Disconnect();
 

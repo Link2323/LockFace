@@ -9,6 +9,8 @@ target_include_directories(facelogin_repository PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 add_executable(LockFaceService
     main.cpp
     FaceService.cpp
+    authentication_coordinator.cpp
+    request_dispatcher.cpp
     auth_pipeline.cpp
     auth_frame_preparation.cpp
     auth_frame_stream.cpp

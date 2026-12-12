@@ -7,6 +7,24 @@
 
 namespace facelogin {
 
+bool PipeServer::SendAcknowledgedMessage(const std::wstring& message,
+                                          const wchar_t* expectedAck) {
+    if (!WriteMessage(message)) return false;
+
+    std::wstring ack;
+    if (!ReadMessage(ack, ipc::PIPE_ACK_TIMEOUT_MS)) {
+        FACELOGIN_WARN(L"Pipe response ACK not received within %lu ms",
+                       ipc::PIPE_ACK_TIMEOUT_MS);
+        return false;
+    }
+    const bool valid = ack == expectedAck;
+    if (!valid) {
+        FACELOGIN_WARN(L"Unexpected pipe response ACK");
+    }
+    SecureClearWString(ack);
+    return valid;
+}
+
 namespace {
 
 constexpr DWORD kPipeWriteTimeoutMs = 5000;

@@ -111,7 +111,7 @@ CP                    Service
 修改消息、缓冲区或认证字段时同时检查：
 
 - `common/ipc_protocol.h/cpp`
-- `face_service/FaceService.cpp`
+- `face_service/FaceService.cpp`、`face_service/request_dispatcher.cpp`、`face_service/authentication_coordinator.cpp`
 - `face_service/pipe_server.*`
 - `credential_provider/pipe_client.*`
 - `credential_provider/LockFaceCredential.*`
