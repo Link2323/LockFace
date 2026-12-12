@@ -12,8 +12,8 @@ namespace facelogin {
 EnrollmentServiceClient::EnrollmentServiceClient()
     : EnrollmentServiceClient(ipc::PIPE_NAME) {}
 
-EnrollmentServiceClient::EnrollmentServiceClient(std::wstring pipeName)
-    : m_pipeName(std::move(pipeName)) {}
+EnrollmentServiceClient::EnrollmentServiceClient(std::wstring pipeName, uint32_t connectTimeoutMs)
+    : m_pipeName(std::move(pipeName)), m_connectTimeoutMs(connectTimeoutMs) {}
 
 static bool SendControlAck(HANDLE hPipe) {
     std::wstring ack(ipc::MSG_CONTROL_ACK);
@@ -157,8 +157,8 @@ static bool IsSystemServicePipe(HANDLE pipe) {
 
 // The service owns one instance and closes/recreates it after CONTROL_ACK.
 // Both BUSY and FILE_NOT_FOUND are transient between consecutive operations.
-static HANDLE ConnectEnrollmentPipe(const std::wstring& name) {
-    const ULONGLONG deadline = GetTickCount64() + 5000;
+static HANDLE ConnectEnrollmentPipe(const std::wstring& name, DWORD timeoutMs) {
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
     DWORD error = ERROR_FILE_NOT_FOUND;
     do {
         HANDLE pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
@@ -187,7 +187,7 @@ bool EnrollmentServiceClient::AccountRequest(const enrollment::Request& request,
         FACELOGIN_ERROR(L"Enrollment request encoding failed (operation=%u)", static_cast<unsigned>(request.operation));
         return false;
     }
-    HANDLE pipe = ConnectEnrollmentPipe(m_pipeName);
+    HANDLE pipe = ConnectEnrollmentPipe(m_pipeName, m_connectTimeoutMs);
     if (pipe == INVALID_HANDLE_VALUE) {
         FACELOGIN_ERROR(L"Enrollment connection failed: %lu", GetLastError());
         return false;
@@ -225,7 +225,7 @@ bool EnrollmentServiceClient::DeleteEnrollmentRequest(const std::wstring& sid, u
                    : !ipc::ParseDeleteEnrollment(request, parsedSid, parsedId)) return false;
     // Retry is safe even if the first acknowledgement was lost.
     for (unsigned attempt = 0; attempt < 5; ++attempt) {
-        HANDLE pipe = ConnectEnrollmentPipe(m_pipeName);
+        HANDLE pipe = ConnectEnrollmentPipe(m_pipeName, m_connectTimeoutMs);
         if (pipe == INVALID_HANDLE_VALUE) {
             if (GetLastError() != ERROR_PIPE_BUSY) return false;
             WaitNamedPipeW(m_pipeName.c_str(), 1000);
@@ -249,7 +249,7 @@ bool EnrollmentServiceClient::ProtectPassword(const std::wstring& password,
     encrypted.clear();
     if (password.empty() || password.size() > ipc::MAX_PASSWORD_CHARS ||
         password.find(L'\0') != std::wstring::npos) return false;
-    HANDLE pipe = ConnectEnrollmentPipe(m_pipeName);
+    HANDLE pipe = ConnectEnrollmentPipe(m_pipeName, m_connectTimeoutMs);
     if (pipe == INVALID_HANDLE_VALUE) {
         FACELOGIN_ERROR(L"Password protection connection failed: %lu", GetLastError());
         return false;

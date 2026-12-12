@@ -54,7 +54,7 @@ void TemplateLearner::Enqueue(LearningSample sample) {
         EnterCriticalSection(&m_cs);
         if (!m_pending) {
             m_pending.emplace(std::move(sample));
-            m_pendingSince = std::chrono::steady_clock::now();
+            m_pendingSince = m_hooks.clock.steadyNow();
         } else if (sample.distance < m_pending->distance) {
             // Same burst: keep only the round's best frame (min distance).
             m_pending = std::move(sample);
@@ -199,7 +199,7 @@ void TemplateLearner::ApplySample(const LearningSample& sample) {
     }
     // Min-interval — per slot (2026-09-05): a frontal update must not spend a
     // turned slot's pacing budget.
-    const auto now = std::chrono::system_clock::now();
+    const auto now = m_hooks.clock.wallNow();
     {
         EnterCriticalSection(&m_cs);
         auto it = m_slots.find(targetKey);
@@ -317,7 +317,7 @@ void TemplateLearner::ApplySample(const LearningSample& sample) {
         }
     }
     const std::vector<float>& tmpl = snapshot.embedding;
-    const int day = LocalDayStamp();
+    const int day = m_hooks.clock.localDay();
     int decayed = 1;
     {
         EnterCriticalSection(&m_cs);
@@ -372,7 +372,7 @@ void TemplateLearner::RecordEvent(const LearningSample& sample, float gate,
                                   bool accepted, const wchar_t* reason,
                                   float alphaUsed) {
     LearningEvent ev;
-    ev.time = std::chrono::system_clock::now();
+    ev.time = m_hooks.clock.wallNow();
     ev.username = sample.username;
     ev.faceId = sample.faceId;
     ev.faceLabel = sample.faceLabel;
@@ -381,7 +381,7 @@ void TemplateLearner::RecordEvent(const LearningSample& sample, float gate,
     ev.distance = sample.distance;
     ev.gate = gate;
     ev.alphaUsed = alphaUsed;
-    const int today = LocalDayStamp();
+    const int today = m_hooks.clock.localDay();
     EnterCriticalSection(&m_cs);
     m_events.push_back(std::move(ev));
     while (m_events.size() > kEventHistory) m_events.pop_front();
@@ -392,7 +392,7 @@ void TemplateLearner::RecordEvent(const LearningSample& sample, float gate,
             st.acceptedToday = 0;
         }
         st.hadAccept = true;
-        st.lastAccept = std::chrono::system_clock::now();
+        st.lastAccept = m_hooks.clock.wallNow();
         st.acceptedTotal++;
         st.acceptedToday++;
     }
@@ -437,22 +437,24 @@ std::vector<LearningFaceStatus> TemplateLearner::FaceStatuses() const {
 
 void TemplateLearner::Run() {
     while (!m_stopped.load(std::memory_order_acquire)) {
-        WaitForSingleObject(m_wake, 200);
-
         std::optional<LearningSample> toProcess;
-        const auto steadyNow = std::chrono::steady_clock::now();
-        {
-            EnterCriticalSection(&m_cs);
-            if (m_pending &&
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                    steadyNow - m_pendingSince).count() >= kStartDelayMs) {
+        DWORD delay = INFINITE;
+        EnterCriticalSection(&m_cs);
+        if (m_pending) {
+            const auto due = m_pendingSince + std::chrono::milliseconds(kStartDelayMs);
+            const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+                due - m_hooks.clock.steadyNow()).count();
+            if (remaining <= 0) {
                 toProcess = std::move(m_pending);
                 m_pending.reset();
+            } else {
+                delay = static_cast<DWORD>(remaining);
             }
-            LeaveCriticalSection(&m_cs);
         }
+        LeaveCriticalSection(&m_cs);
 
         if (toProcess) ApplySample(*toProcess);
+        else m_hooks.clock.wait(m_wake, delay);
     }
 }
 

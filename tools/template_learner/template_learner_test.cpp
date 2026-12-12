@@ -1,8 +1,8 @@
 // Development-only test for TemplateLearner's pose-based update-target
 // selection, gate chain and per-slot learning state
 // (docs/work/in-progress/progressive-learning-v2.md §3, 2026-09-05 revision).
-// Runs the real learner thread (kStartDelayMs applies), so each case takes
-// ~2s; total ~55s.
+// The real worker consumes an injected clock. The repository integration
+// test separately exercises the Win32 wait and production clock.
 
 #include "template_learner.h"
 
@@ -64,6 +64,8 @@ float Dist(const std::vector<float>& a, const std::vector<float>& b) {
 struct Harness {
     std::map<uint32_t, TemplateLearner::TemplateSnapshot> slots;
     std::vector<std::pair<uint32_t, std::vector<float>>> commits;
+    std::atomic<long long> ticks{0};
+    std::atomic<int> day{20261212};
     std::unique_ptr<TemplateLearner> learner;
 
     explicit Harness(float alpha = 0.10f, int minIntervalSec = 0) {
@@ -71,6 +73,17 @@ struct Harness {
         cfg.alpha = alpha;
         cfg.minIntervalSec = minIntervalSec;
         TemplateLearner::Hooks hooks;
+        hooks.clock.steadyNow = [this] {
+            return std::chrono::steady_clock::time_point(std::chrono::milliseconds(ticks.load()));
+        };
+        hooks.clock.wallNow = [this] {
+            return std::chrono::system_clock::time_point(std::chrono::milliseconds(ticks.load()));
+        };
+        hooks.clock.localDay = [this] { return day.load(); };
+        hooks.clock.wait = [this](HANDLE wake, DWORD delay) {
+            if (delay == INFINITE) WaitForSingleObject(wake, INFINITE);
+            else ticks += delay;
+        };
         hooks.fetchTemplate = [this](const std::wstring&, uint32_t faceId,
                                      TemplateLearner::TemplateSnapshot& out) {
             auto it = slots.find(faceId);
@@ -103,14 +116,13 @@ struct Harness {
     LearningEvent Run(const LearningSample& sample) {
         const size_t before = learner->RecentEvents(64).size();
         learner->Enqueue(sample);
-        for (int waited = 0; waited < 150; ++waited) {  // 15s cap
-            Sleep(100);
-            if (learner->RecentEvents(64).size() > before) break;
-        }
+        const auto deadline = GetTickCount64() + 3000;
+        while (learner->RecentEvents(64).size() == before && GetTickCount64() < deadline)
+            Sleep(1);
         auto events = learner->RecentEvents(2);
         Check(events.size() >= 1 && events[0].username == sample.username,
               "learner produced the enqueued event");
-        return events[0];  // newest first
+        return events.empty() ? LearningEvent{} : events[0];
     }
 };
 
@@ -351,6 +363,15 @@ int main() {
         Check(!evC.accepted && evC.reason &&
                   wcscmp(evC.reason, L"interval") == 0,
               "case11: same-slot repeat is interval-gated");
+        Check(h.ticks == 3 * TemplateLearner::kStartDelayMs, "exact deferred processing delay");
+        h.ticks = 3600000; // next processing lands exactly one hour after first acceptance
+        Check(h.Run(c).accepted, "slot becomes eligible at the interval boundary");
+        ++h.day;
+        h.ticks += 3600000;
+        // The pooled p20 is now zero. Repeat the exact frontal match so the
+        // distance gate stays satisfied while testing the calendar boundary.
+        auto nextDay = h.Run(b);
+        Check(nextDay.accepted && nextDay.alphaUsed == 0.10f, "daily decay resets at local midnight");
     }
 
     // 12. The distance gate is fed by the TARGET slot's own era window

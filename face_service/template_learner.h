@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "../storage/credential_store.h"
+#include "../common/time_util.h"
 
 #include <atomic>
 #include <chrono>
@@ -144,7 +145,17 @@ public:
         float nominalPitch = 1000.0f;
     };
 
+    struct Clock {
+        std::function<std::chrono::steady_clock::time_point()> steadyNow = std::chrono::steady_clock::now;
+        std::function<std::chrono::system_clock::time_point()> wallNow = std::chrono::system_clock::now;
+        std::function<int()> localDay = LocalDayStamp;
+        std::function<void(HANDLE, DWORD)> wait = [](HANDLE wake, DWORD ms) {
+            WaitForSingleObject(wake, ms);
+        };
+    };
+
     struct Hooks {
+        Clock clock;
         // Fetch the current stored embedding + nominal angles of (sid,
         // faceId). False = the face disappeared (e.g. re-enrolled between
         // round and processing).
@@ -172,7 +183,7 @@ public:
     // CONFIG_RELOAD: swap gates; applies from the next sample on.
     void UpdateConfig(LearningConfig config);
 
-    // Flush-if-dirty and join the learner thread. Idempotent; the destructor
+    // Wake and join the learner thread. Idempotent; the destructor
     // calls it as the backstop.
     void Stop();
 

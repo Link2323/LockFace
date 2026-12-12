@@ -668,7 +668,7 @@ void TestAccountMutationOutcomes(const fs::path& dataDir) {
     // The isolated nonexistent endpoint cannot acknowledge the persisted change.
     const std::wstring pipeName = L"\\\\.\\pipe\\LockFace.NoMutationService." +
         std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64());
-    facelogin::EnrollmentServiceClient client(pipeName);
+    facelogin::EnrollmentServiceClient client(pipeName, 25); // isolated absent endpoint, still exercise retries
     facelogin::EnrollmentAccounts accounts(dataDir.wstring(), identity, client);
     Check(!accounts.RenameFace(faceId, L"renamed") && accounts.GetSaveStatus() == "failed",
           "rename requires a verified service and never falls back to direct disk writes");

@@ -12,7 +12,7 @@ namespace facelogin {
 class EnrollmentServiceClient {
 public:
     EnrollmentServiceClient();
-    explicit EnrollmentServiceClient(std::wstring pipeName);
+    explicit EnrollmentServiceClient(std::wstring pipeName, uint32_t connectTimeoutMs = 5000);
 
     // Database reload retries busy/broken connections; configuration reload
     // allows worker startup. True requires the corresponding service OK.
@@ -28,6 +28,7 @@ public:
 private:
     bool DeleteEnrollmentRequest(const std::wstring& sid, uint32_t faceId, bool withdrawal) const;
     std::wstring m_pipeName;
+    uint32_t m_connectTimeoutMs;
 };
 
 } // namespace facelogin
