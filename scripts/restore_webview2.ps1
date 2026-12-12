@@ -1,6 +1,6 @@
 # Restores the gitignored WebView2 loader static library.
 #
-# enrollment_app/webview2/lib/WebView2LoaderStatic.lib is ignored by git
+# third_party/webview2/lib/WebView2LoaderStatic.lib is ignored by git
 # (*.lib) and therefore missing on a fresh clone; LockFaceConsole then fails
 # to link with LNK1181. This script is the one canonical restore path —
 # docs/BUILD.md points here instead of repeating the curl/unzip commands.
@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$libDir = Join-Path $root "enrollment_app\webview2\lib"
+$libDir = Join-Path $root "third_party\webview2\lib"
 $target = Join-Path $libDir "WebView2LoaderStatic.lib"
 
 if (Test-Path $target) {
@@ -24,9 +24,9 @@ if (Test-Path $target) {
     exit 0
 }
 
-$includeDir = Join-Path $root "enrollment_app\webview2\include"
+$includeDir = Join-Path $root "third_party\webview2\include"
 if (-not (Test-Path (Join-Path $includeDir "WebView2.h"))) {
-    Write-Warning "enrollment_app\webview2\include\WebView2.h is missing too; this script only restores the .lib, not the NuGet headers. Check the webview2 directory."
+    Write-Warning "third_party\webview2\include\WebView2.h is missing too; this script only restores the .lib, not the NuGet headers. Check the webview2 directory."
 }
 
 $temp = Join-Path ([System.IO.Path]::GetTempPath()) ("webview2-restore-" + [System.Guid]::NewGuid().ToString("N"))

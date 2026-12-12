@@ -21,8 +21,8 @@ const PAGE_SOURCES = [...CMAKE_JS_LIST[1].matchAll(/js\/([\w.-]+\.js)/g)].map(m 
 
 function loadI18n(context) {
   context.LF_MESSAGES = Object.fromEntries(['zh-CN', 'en'].map(lang => [lang,
-    JSON.parse(fs.readFileSync(path.join(__dirname, '../../enrollment_app/locales', lang + '.json'), 'utf8'))]));
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../enrollment_app/js/i18n.js'), 'utf8'), context);
+    JSON.parse(fs.readFileSync(path.join(__dirname, '../../web/locales', lang + '.json'), 'utf8'))]));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../web/js/i18n.js'), 'utf8'), context);
 }
 
 function fixture() {
@@ -36,7 +36,7 @@ function fixture() {
   };
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync(path.join(__dirname,
-    '../../enrollment_app/js/capture_flow.js'), 'utf8'), context);
+    '../../web/js/capture_flow.js'), 'utf8'), context);
   return { flow: context.createCaptureFlow(timers), pending };
 }
 
@@ -126,7 +126,7 @@ function page(overrides) {
   });
   loadI18n(context);
   for (const file of PAGE_SOURCES) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../enrollment_app/js', file), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../web/js', file), 'utf8'), context);
   }
   // The real page opens on the consent gate; most tests exercise the
   // post-consent UI. grant() marks it accepted without running the startup
@@ -178,7 +178,7 @@ function previewFixture(initialFrame = 'jpeg-a') {
   });
   loadI18n(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,
-    '../../enrollment_app/js/preview.js'), 'utf8'), context);
+    '../../web/js/preview.js'), 'utf8'), context);
   const preview = context.createPreview({ host: {
     StartPreview: () => state.startOk, SetPreviewSize() {},
     ReconnectPreview() { state.reconnects++; return state.reconnectOk; },
@@ -1534,7 +1534,7 @@ test('disabled camera select facade cannot open or commit a changed selection', 
     window: { addEventListener() {}, innerHeight: 700 }, Event: function() {}
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname,
-    '../../enrollment_app/js/custom_select.js'), 'utf8'), context);
+    '../../web/js/custom_select.js'), 'utf8'), context);
   const selects = context.createCustomSelectModule();
   selects.enhanceAll();
   const trigger = sel.parentNode.children[1], popup = sel.parentNode.children[2];

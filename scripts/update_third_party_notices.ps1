@@ -105,7 +105,7 @@ foreach ($source in $snapshots) {
     Add-Section "$($source.component) - upstream notice snapshot" "Source: $($source.url)" $path
 }
 
-$wvDir = Join-Path $root 'enrollment_app/webview2'
+$wvDir = Join-Path $root 'third_party/webview2'
 [xml]$nuspec = Read-Text (Join-Path $wvDir 'Microsoft.Web.WebView2.nuspec')
 $wvVersion = $nuspec.package.metadata.version
 foreach ($file in @('LICENSE.txt', 'NOTICE.txt')) {

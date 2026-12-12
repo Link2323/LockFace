@@ -143,7 +143,7 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 ### WebView2 边界
 
-- `index.html.in`、`styles.css` 与 `enrollment_app/` 下的 JS 模块在 CMake 配置时按 `ENROLLMENT_JS_SOURCES` 列表顺序拼接为单个 `index.html`，编译进 `LockFaceConsole.exe`；修改任一源文件后必须重建 C++ 目标。
+- `index.html.in`、`web/styles.css` 与 `enrollment_app/` 下的 JS 模块在 CMake 配置时按 `ENROLLMENT_JS_SOURCES` 列表顺序拼接为单个 `index.html`，编译进 `LockFaceConsole.exe`；修改任一源文件后必须重建 C++ 目标。
 - 预览每 100ms 通过本地宿主 `GetPreviewHealth` 检查源帧新鲜度，不访问服务管道。后台开始预览时重置单调计时，仅在取得新源序号并发布帧缓存后续期，同时报告当前相机会话是否已有首帧；相同 JPEG 不代表断流。正常出画后，连续 200ms 无新源帧、图像解码或桥接停滞时，显示持久的中英文中断提示和“重新连接”入口，前台通常在约 200–300ms 显示；首次启动或原生恢复后尚无首帧时，源帧等待仍允许 5 秒，首张画面解码和启动期桥接同样允许 5 秒。新帧恢复后自动收起。最小化和锁屏导致的主动释放保持安静，恢复启动失败则提供重连；WebView2 定时器被挂起或 UI 线程阻塞时不能保证前台检测时延。
 - “重新连接”经 `ReconnectPreview` 在 UI 线程复用 `RestartPreview`，先释放再按当前配置重建相机，不切换到其他设备。前端按预览代次丢弃切页、停止或撤回授权前排队的请求，并阻止重复点击和采集中重连；原生入口另拒绝锁屏、最小化或采样线程尚未退出时的重连。重连后等待新会话首张可解码画面，不恢复旧采集任务。此检测不能识别驱动持续提交新序号但图像内容已经冻结的情况。
 - JS 桥接的 dispId 清单以 `WebviewHost.cpp` 为准，不在文档复制。
@@ -193,6 +193,6 @@ Enrollment 改动：
 - 保存、热重载、删除/重命名人脸
 - 修改页面模板、样式或脚本后确认实际重建并嵌入新 UI
 
-采集页面由 `capture_flow.js` 管理整轮状态、轮询与角度间延迟。取消、失败和完成统一结束本轮，清理定时器并使旧回调失效；下一轮保留独立代次，避免快速重试时旧回调启动下一角度或覆盖提示。页面其余逻辑按领域拆分为 `enrollment_app/js/` 下的 JS 模块（`ui_common`/`preview`/`capture_ui`/`navigation`/`settings`/`faces`/`account_refresh`/`enroll_save`/`logs`/`app_main`），宿主调用与呈现分散其中；跨模块共享状态收在所属模块闭包内（`previewCtl`、`captureCtl`、`navCtl` 等），HTML 内联 onclick 引用的处理器保持全局函数。
+采集页面由 `capture_flow.js` 管理整轮状态、轮询与角度间延迟。取消、失败和完成统一结束本轮，清理定时器并使旧回调失效；下一轮保留独立代次，避免快速重试时旧回调启动下一角度或覆盖提示。页面其余逻辑按领域拆分为 `web/js/` 下的 JS 模块（`ui_common`/`preview`/`capture_ui`/`navigation`/`settings`/`faces`/`account_refresh`/`enroll_save`/`logs`/`app_main`），宿主调用与呈现分散其中；跨模块共享状态收在所属模块闭包内（`previewCtl`、`captureCtl`、`navCtl` 等），HTML 内联 onclick 引用的处理器保持全局函数。
 
 人脸管理中的单脸删除和清空账户也通过服务执行，未确认时报告失败并允许重试，不再使用“本地已保存但未重载”的删除结果。重命名和录入仍使用保存后重载机制；存储层拒绝过期快照，防止并行注册窗口恢复已经删除的数据。

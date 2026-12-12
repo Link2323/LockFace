@@ -9,7 +9,7 @@
 #ifndef interface
 #define interface struct
 #endif
-#include "webview2/include/WebView2.h"
+#include <WebView2.h>
 
 namespace facelogin {
 class EnrollmentWizard;

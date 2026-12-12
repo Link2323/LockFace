@@ -203,11 +203,11 @@ func TestEnrollmentUIConstantsMatchCpp(t *testing.T) {
 	captureH := repoRead(t, "enrollment_app", "enrollment_capture.h")
 	captureCpp := repoRead(t, "enrollment_app", "enrollment_capture.cpp")
 	storeH := repoRead(t, "common", "face_record.h")
-	captureUI := repoRead(t, "enrollment_app", "js", "capture_ui.js")
-	previewJS := repoRead(t, "enrollment_app", "js", "preview.js")
-	facesJS := repoRead(t, "enrollment_app", "js", "faces.js")
-	zhCopy := repoRead(t, "enrollment_app", "locales", "zh-CN.json")
-	enCopy := repoRead(t, "enrollment_app", "locales", "en.json")
+	captureUI := repoRead(t, "web", "js", "capture_ui.js")
+	previewJS := repoRead(t, "web", "js", "preview.js")
+	facesJS := repoRead(t, "web", "js", "faces.js")
+	zhCopy := repoRead(t, "web", "locales", "zh-CN.json")
+	enCopy := repoRead(t, "web", "locales", "en.json")
 
 	// mustParseOne returns the first capture group of re in src, failing the
 	// test with a "copy was refactored" message when the pattern is gone.
@@ -230,7 +230,7 @@ func TestEnrollmentUIConstantsMatchCpp(t *testing.T) {
 	cppLabels := regexp.MustCompile(`L"([^"]+)"`).FindAllStringSubmatch(cppLabelsM[1], -1)
 	jsLabelsM := regexp.MustCompile(`ANGLE_LABELS\s*=\s*\[([^\]]*)\]`).FindStringSubmatch(captureUI)
 	if jsLabelsM == nil {
-		t.Fatal("cannot parse ANGLE_LABELS in enrollment_app/js/capture_ui.js")
+		t.Fatal("cannot parse ANGLE_LABELS in web/js/capture_ui.js")
 	}
 	jsLabels := regexp.MustCompile(`'([^']+)'`).FindAllStringSubmatch(jsLabelsM[1], -1)
 	if len(cppLabels) != len(jsLabels) {

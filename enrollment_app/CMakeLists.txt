@@ -1,7 +1,8 @@
 # Assemble a single embedded page without runtime asset dependencies.
-# Concatenation order IS the script's dependency order (capture_flow.js first,
+# Concatenation order IS the script's dependency order (i18n.js first,
 # app_main.js last: top-level wiring references earlier files' functions);
 # tools/enrollment_ui/capture_flow_test.cjs parses this list at run time.
+set(ENROLLMENT_WEB_DIR "${CMAKE_SOURCE_DIR}/web")
 set(ENROLLMENT_JS_SOURCES
     js/i18n.js
     js/capture_flow.js
@@ -19,22 +20,22 @@ set(ENROLLMENT_JS_SOURCES
     js/theme.js
     js/app_main.js)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/styles.css")
+    "${ENROLLMENT_WEB_DIR}/styles.css")
 foreach(js IN LISTS ENROLLMENT_JS_SOURCES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/${js}")
+        "${ENROLLMENT_WEB_DIR}/${js}")
 endforeach()
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/styles.css" ENROLLMENT_CSS)
+file(READ "${ENROLLMENT_WEB_DIR}/styles.css" ENROLLMENT_CSS)
 foreach(locale IN ITEMS zh-CN en)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/locales/${locale}.json")
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/locales/${locale}.json" ENROLLMENT_LOCALE_${locale})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ENROLLMENT_WEB_DIR}/locales/${locale}.json")
+    file(READ "${ENROLLMENT_WEB_DIR}/locales/${locale}.json" ENROLLMENT_LOCALE_${locale})
 endforeach()
 set(ENROLLMENT_JS "var LF_MESSAGES = {\"zh-CN\": ${ENROLLMENT_LOCALE_zh-CN}, \"en\": ${ENROLLMENT_LOCALE_en}};\n")
 foreach(js IN LISTS ENROLLMENT_JS_SOURCES)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${js}" ENROLLMENT_JS_CHUNK)
+    file(READ "${ENROLLMENT_WEB_DIR}/${js}" ENROLLMENT_JS_CHUNK)
     string(APPEND ENROLLMENT_JS "${ENROLLMENT_JS_CHUNK}\n")
 endforeach()
-configure_file(index.html.in ${CMAKE_CURRENT_BINARY_DIR}/index.html @ONLY)
+configure_file("${ENROLLMENT_WEB_DIR}/index.html.in" ${CMAKE_CURRENT_BINARY_DIR}/index.html @ONLY)
 # RC inputs must change with the page even when MSBuild file tracking is disabled.
 file(SHA256 "${CMAKE_CURRENT_BINARY_DIR}/index.html" ENROLLMENT_PAGE_SHA256)
 configure_file(resource.rc.in ${CMAKE_CURRENT_BINARY_DIR}/resource.rc @ONLY)
@@ -81,14 +82,14 @@ target_link_libraries(LockFaceConsole PRIVATE
 
 target_include_directories(LockFaceConsole PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/webview2/include
+    ${CMAKE_SOURCE_DIR}/third_party/webview2/include
 )
 
 # WebView2LoaderStatic.lib is gitignored (*.lib) and not committed, so a
 # fresh clone would fail at link time with LNK1181. Fail at configure time
 # with an actionable restore command instead.
 set(WEBVIEW2_LOADER_STATIC_LIB
-    ${CMAKE_CURRENT_SOURCE_DIR}/webview2/lib/WebView2LoaderStatic.lib)
+    ${CMAKE_SOURCE_DIR}/third_party/webview2/lib/WebView2LoaderStatic.lib)
 if(NOT EXISTS "${WEBVIEW2_LOADER_STATIC_LIB}")
     message(FATAL_ERROR
         "WebView2LoaderStatic.lib is missing (restore once from NuGet):

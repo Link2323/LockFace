@@ -14,7 +14,7 @@ LockFace 内置简体中文和英文，同一安装包包含两套文案。安�
 
 | 位置 | 编辑入口 | 使用方式 |
 |---|---|---|
-| 注册页面 | `enrollment_app/locales/zh-CN.json`、`enrollment_app/locales/en.json` | JS 使用 `lfT('key', parameters)`；HTML 使用 `data-i18n`，属性使用 `data-i18n-title`、`data-i18n-placeholder`、`data-i18n-aria-label` |
+| 注册页面 | `web/locales/zh-CN.json`、`web/locales/en.json` | JS 使用 `lfT('key', parameters)`；HTML 使用 `data-i18n`，属性使用 `data-i18n-title`、`data-i18n-placeholder`、`data-i18n-aria-label` |
 | 安装器 Vue | `installer/LockFaceSetup/frontend/src/locales/` 中同名 JSON | 从 `i18n.ts` 导入 `lfT`；模板使用 `{{ lfT('key') }}`，属性使用 Vue 绑定 |
 | C++ 原生提示及服务错误显示 | `common/ui_messages.inc` | `{L"中文源文案", L"English"}`；原生界面通过 `facelogin::ui::Text` 取文案 |
 | Go 安装进度、标题及错误 | 安装器 `internal/ui_messages.json` | 中文源文案为键，英文为值；通过 `internal.UIText`（包内为 `UIText`）取文案后再格式化 |

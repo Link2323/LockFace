@@ -9,9 +9,9 @@ const params = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
 const printf = text => [...text.matchAll(/%(?:\d+\$)?[-+0-9.#]*[a-zA-Z%]/g)].map(m => m[0]).sort();
 
 for (const [directory, files] of [
-  ['enrollment_app/locales', [
-    ...fs.readdirSync(path.join(root, 'enrollment_app/js')).map(f => 'enrollment_app/js/' + f),
-    'enrollment_app/index.html.in']],
+  ['web/locales', [
+    ...fs.readdirSync(path.join(root, 'web/js')).map(f => 'web/js/' + f),
+    'web/index.html.in']],
   ['installer/LockFaceSetup/frontend/src/locales', [
     'installer/LockFaceSetup/frontend/src/App.vue', 'installer/LockFaceSetup/frontend/src/i18n.ts']]
 ]) {
