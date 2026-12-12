@@ -76,7 +76,7 @@ cmake --build build --config Release --target EnrollmentSupportTest IpcProtocolT
 
 可用 `build/tools/credential_store/Release/CredentialStoreTest.exe --benchmark-unseal` 测量真实 V8 `RestorePlaintext` 加清理：仅创建临时合成数据，5 账户/15 模板、1,000 轮，输出中位数/P95/最大值，结束自动清理；当前身份的基准不能代替 SYSTEM/Session 0 锁屏对照。
 
-`EnrollmentSupportTest` 还编译真实 `PipeServer`，验证 Identification/Impersonation 客户端的启用管理员组授权、普通/deny-only 令牌和匿名客户端拒绝，以及每次检查后恢复服务线程身份。需分别在未提升权限和提升后的管理员进程中运行；仅普通用户用例无法发现管理员也被错误拒绝的回归。
+`EnrollmentSupportTest` 与服务链接同一 `facelogin_service_requests` 静态库，通过独立管道和临时库验证分发、ACK、空库与损坏库认证失败、学习状态和无效录入请求。测试还使用真实 `PipeServer`，验证 Identification/Impersonation 客户端的启用管理员组授权、普通/deny-only 令牌和匿名客户端拒绝，以及每次检查后恢复服务线程身份。需分别在未提升权限和提升后的管理员进程中运行；仅普通用户用例无法发现管理员也被错误拒绝的回归。
 
 发布 V8 前仍需在 SYSTEM 身份下运行 `CredentialStoreTest.exe`，覆盖 V6/V7 主库/备份迁移及 V8 模板清理、完整性验证、幂等和损坏密文不覆盖原文件；再完成跨账号验证：SYSTEM 运行 `CredentialStoreTest.exe --write-scope-probe <绝对路径>` 生成仅含合成测试数据的密文，将文件复制到普通账号可读目录，该账号运行 `CredentialStoreTest.exe --reject-scope-probe <绝对路径>` 必须成功报告解密被拒绝。完成后删除探针文件。此项及真实 GUI 注册、密码更新、重启后锁屏登录不能由同账号单元测试替代。
 

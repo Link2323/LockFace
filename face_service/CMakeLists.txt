@@ -6,20 +6,24 @@ add_library(facelogin_repository STATIC
 target_link_libraries(facelogin_repository PUBLIC facelogin_credential_store facelogin_enrollment_protocol)
 target_include_directories(facelogin_repository PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+add_library(facelogin_service_requests STATIC
+    authentication_coordinator.cpp
+    request_dispatcher.cpp
+    authentication_residency.cpp
+    auth_worker_client.cpp
+    auth_worker_protocol.cpp
+    pipe_server.cpp
+)
+target_link_libraries(facelogin_service_requests PUBLIC facelogin_repository onnxruntime::onnxruntime)
+
 add_executable(LockFaceService
     main.cpp
     FaceService.cpp
-    authentication_coordinator.cpp
-    request_dispatcher.cpp
     auth_pipeline.cpp
     auth_frame_preparation.cpp
     auth_frame_stream.cpp
-    authentication_residency.cpp
     auth_worker.cpp
-    auth_worker_client.cpp
-    auth_worker_protocol.cpp
     performance_affinity.cpp
-    pipe_server.cpp
 )
 
 facelogin_add_version_rc(LockFaceService VFT_APP
@@ -28,7 +32,7 @@ facelogin_add_version_rc(LockFaceService VFT_APP
 target_link_libraries(LockFaceService PRIVATE
     facelogin_camera
     facelogin_inference
-    facelogin_repository
+    facelogin_service_requests
     advapi32
     ole32
 )

@@ -4,7 +4,7 @@
 template<class T> concept ContainsEmbedding = requires(T t) { t.embedding; };
 static_assert(!ContainsEmbedding<facelogin::enrollment::FaceMetadata>);
 #include "service_client.h"
-#include "../../face_service/pipe_server.h"
+#include "request_dispatcher.h"
 #include "session_identity.h"
 #include "../../common/account_identity.h"
 #include "enrollment_accounts.h"
@@ -366,6 +366,54 @@ void TestDeletionEndpointVerification(bool withdrawal = false) {
     Check(!client.WithdrawConsent(L"bad-sid"), "malformed withdrawal rejected before connection");
 }
 
+// Real dispatch, storage, coordinator and ACK handling. A private empty
+// directory makes authentication terminate before acquiring a camera worker.
+void TestServiceDispatch(const std::wstring& directory) {
+    using namespace facelogin;
+    fs::create_directories(fs::path(directory) / L"data");
+    AppConfig config;
+    std::atomic<bool> running{true};
+    AuthenticationResidency residency;
+    CredentialRepository repository(directory);
+    repository.ConfigureLearning(config);
+    PipeServer pipe;
+    AuthenticationCoordinator auth(pipe, repository, residency, config, running);
+    RequestDispatcher dispatch(pipe, repository, residency, config, directory, auth);
+    unsigned int sequence = 0;
+    auto exchange = [&](const std::wstring& request, const wchar_t* ack, const std::wstring& expected) {
+        const auto name = L"\\\\.\\pipe\\LockFace.DispatchTest." +
+            std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(++sequence);
+        std::thread server([&] {
+            if (pipe.WaitForClient(3000, name.c_str())) {
+                dispatch.Dispatch();
+                pipe.Disconnect();
+            }
+        });
+        HANDLE client = INVALID_HANDLE_VALUE;
+        const auto until = GetTickCount64() + 3000;
+        do {
+            client = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+            if (client != INVALID_HANDLE_VALUE) break;
+            Sleep(5);
+        } while (GetTickCount64() < until);
+        std::wstring response;
+        bool ok = client != INVALID_HANDLE_VALUE && WriteMessage(client, request) &&
+            ReadMessage(client, response) && WriteMessage(client, ack);
+        if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
+        server.join();
+        if (!response.empty() && response.back() == L'\0') response.pop_back();
+        Check(ok && response == expected, "dispatcher delivers the expected terminal/control response");
+    };
+    exchange(ipc::MSG_RELOAD_DB, ipc::MSG_CONTROL_ACK, ipc::MSG_RELOAD_OK);
+    exchange(ipc::MSG_AUTH_REQUEST, ipc::MSG_AUTH_ACK, ipc::BuildAuthErrorMessage(L"没有注册用户"));
+    exchange(ipc::MSG_LEARNING_STATUS, ipc::MSG_CONTROL_ACK, repository.BuildLearningStatusJson());
+    exchange(enrollment::kRequestPrefix, ipc::MSG_CONTROL_ACK, enrollment::kError);
+    std::ofstream(fs::path(directory) / L"data" / L"users.dat", std::ios::binary) << "broken";
+    exchange(ipc::MSG_RELOAD_DB, ipc::MSG_CONTROL_ACK, ipc::MSG_CONFIG_RELOAD_ERROR);
+    exchange(ipc::MSG_AUTH_REQUEST, ipc::MSG_AUTH_ACK, ipc::BuildAuthErrorMessage(L"账户凭据不可用，请使用密码登录"));
+}
+
 void TestPipeClientAuthorization() {
     BYTE adminSid[SECURITY_MAX_SID_SIZE]{};
     DWORD sidSize = sizeof(adminSid);
@@ -694,6 +742,7 @@ int main() {
         std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
     if (!fs::create_directory(dataDir, error) || error) return 1;
     TestLogs(dataDir);
+    TestServiceDispatch((dataDir / L"dispatch").wstring());
     TestServiceClient();
     TestPasswordEndpointVerification();
     TestDeletionEndpointVerification();

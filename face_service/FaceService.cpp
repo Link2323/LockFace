@@ -60,7 +60,6 @@ static bool ShouldPreloadModelsAtStartup() {
 
 FaceService::~FaceService() {
     m_residency.Stop();
-
 }
 
 void WINAPI FaceService::ServiceMain(DWORD argc, LPWSTR* argv) {
@@ -95,6 +94,8 @@ void WINAPI FaceService::ServiceMain(DWORD argc, LPWSTR* argv) {
         return;
     }
 
+    // Publish the run flag before SCM can immediately request a stop.
+    service.m_running = true;
     service.m_status.dwCurrentState = SERVICE_RUNNING;
     SetServiceStatus(service.m_hStatus, &service.m_status);
 
@@ -276,7 +277,6 @@ std::shared_ptr<AuthWorkerClient> FaceService::LoadAuthenticationWorker(
 }
 
 void FaceService::Run() {
-    m_running = true;
     AuthenticationCoordinator auth(*m_pipeServer, *m_repository, m_residency, m_config, m_running);
     RequestDispatcher dispatcher(*m_pipeServer, *m_repository, m_residency, m_config, m_dataDir, auth);
     ULONGLONG nextWithdrawalRetry = GetTickCount64() + 30000;
