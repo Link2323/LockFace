@@ -895,6 +895,17 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc == 2 && std::wstring(argv[1]) == L"--benchmark-unseal") return BenchmarkTemplateUnseal();
     if (argc != 1) return 2;
+    {
+        using namespace facelogin;
+        CredentialHeader header{kCredentialMagic, kCredentialDatabaseVersion, 1, kRecognizerModelTag, 7};
+        Check(ValidCredentialHeader(header, 27) && !ValidCredentialHeader(header, 26) &&
+              !ValidCredentialHeader(header, 28), "public header requires exact payload length");
+        for (auto& field : header) {
+            field ^= 0x80000000u;
+            Check(!ValidCredentialHeader(header, 27), "reject invalid public header field");
+            field ^= 0x80000000u;
+        }
+    }
     TestEncryptedTemplateBoundary();
     TestDurableWithdrawal();
     TestPrivacyDeletion();

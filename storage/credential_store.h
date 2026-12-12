@@ -5,7 +5,7 @@
 #include <optional>
 #include <cstdint>
 #include <cmath>
-#include "../common/recognizer_profile.h"
+#include "../common/credential_header.h"
 #include "../common/face_record.h"
 #include <string_view>
 
@@ -16,11 +16,6 @@ namespace facelogin {
 // V8 stores a minimal 20-byte header and one SYSTEM-user-scope DPAPI blob.
 // Its protected payload repeats that header and contains all account/face data.
 // See docs/contracts/users-dat.md for migration and persistence semantics.
-
-// Maximum number of user accounts in the database. One Windows machine
-// typically has ≤5 local accounts; this cap keeps the lock-screen tile list
-// short and prevents abuse.
-inline constexpr size_t kMaxUsers = 5;
 
 struct UserRecord {
     ~UserRecord() { SecureClearWString(username); SecureClearWString(upn); SecureClearWString(sid); }

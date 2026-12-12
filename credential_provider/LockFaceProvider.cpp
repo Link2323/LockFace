@@ -4,7 +4,7 @@
 #include "dll_lifetime.h"
 #include "../common/logger.h"
 #include "../common/registry_util.h"
-#include "../storage/credential_store.h"
+#include "../common/credential_header.h"
 #include <shlwapi.h>
 #include <shlobj.h>
 #include <fstream>
@@ -89,26 +89,12 @@ static DWORD ReadUserCountFromDatabase() {
         return 0;  // No database → no users
     }
 
-    // V8 public header (metadata only; the service verifies its protected copy): magic, version, count, SFace model tag (four uint32 values).
-    uint32_t magic = 0, version = 0, count = 0, modelTag = 0, cipherLength = 0;
-    file.read(reinterpret_cast<char*>(&magic), sizeof(magic));
-    file.read(reinterpret_cast<char*>(&version), sizeof(version));
-    file.read(reinterpret_cast<char*>(&count), sizeof(count));
-    file.read(reinterpret_cast<char*>(&modelTag), sizeof(modelTag));
-    file.read(reinterpret_cast<char*>(&cipherLength), sizeof(cipherLength));
-    const bool completeHeader = file.good();
+    facelogin::CredentialHeader header{};
+    if (!file.read(reinterpret_cast<char*>(header), sizeof(header))) return 0;
     file.seekg(0, std::ios::end);
-    const auto fileBytes = file.tellg();
-
-    // Old database versions cannot create an active face-login tile.
-    if (!completeHeader || !file.good() || fileBytes < 20 || fileBytes > 1024 * 1024 ||
-        cipherLength == 0 || cipherLength != fileBytes - std::streamoff{20} || magic != 0x474F4C46 ||
-        version != facelogin::kCredentialDatabaseVersion ||
-        modelTag != facelogin::kRecognizerModelTag || count > facelogin::kMaxUsers) {
-        return 0;  // Invalid database → treat as no users
-    }
-
-    return count;
+    const std::streamoff size = file.tellg();
+    return size > 0 && facelogin::ValidCredentialHeader(header, static_cast<uint64_t>(size))
+        ? header[2] : 0;
 }
 
 // ============================================================================

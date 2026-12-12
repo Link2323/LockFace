@@ -12,7 +12,6 @@
 
 namespace facelogin {
 
-static constexpr uint32_t FILE_MAGIC = 0x474F4C46; // "FLOG" in little-endian
 static constexpr uint32_t FILE_VERSION = kCredentialDatabaseVersion;
 
 // FindBestIdentity distance sentinels: candidates start at kInitDistance;
@@ -176,13 +175,12 @@ bool CredentialStore::LoadDatabaseBytes(std::string_view bytes, bool allowLegacy
     m_cachedUserCount = 0;
     m_loadedVersion = FILE_VERSION;
     if (bytes.size() < 12 || bytes.size() > 1024 * 1024) return false;
-    uint32_t outer[5]{};
+    CredentialHeader outer{};
     memcpy(outer, bytes.data(), (std::min)(bytes.size(), sizeof(outer)));
     std::vector<uint8_t> plain;
     SecureVectorGuard<uint8_t> plainGuard(plain);
     if (outer[1] == FILE_VERSION) {
-        if (bytes.size() <= sizeof(outer) || outer[0] != FILE_MAGIC ||
-            outer[2] > kMaxUsers || outer[3] != kRecognizerModelTag || outer[4] != bytes.size() - sizeof(outer)) return false;
+        if (!ValidCredentialHeader(outer, bytes.size())) return false;
         plain = DpapiUtil::Unprotect(reinterpret_cast<const uint8_t*>(bytes.data() + sizeof(outer)), bytes.size() - sizeof(outer));
         if (plain.size() < sizeof(outer) || memcmp(plain.data(), outer, sizeof(outer)) != 0) return false;
         bytes = std::string_view(reinterpret_cast<const char*>(plain.data()), plain.size());
@@ -200,7 +198,7 @@ bool CredentialStore::LoadDatabaseBytes(std::string_view bytes, bool allowLegacy
 
     if (!file.good()) return false;
 
-    if (magic != FILE_MAGIC) {
+    if (magic != kCredentialMagic) {
         FACELOGIN_ERROR(L"Invalid database file (bad magic: 0x%08X)", magic);
         return false;
     }
@@ -603,7 +601,7 @@ bool CredentialStore::SaveDatabaseFile(const std::wstring& path) {
     std::ostream file(&buffer);
 
     // Write header
-    uint32_t magic = FILE_MAGIC;
+    uint32_t magic = kCredentialMagic;
     uint32_t version = FILE_VERSION;
     // Skip accounts with zero faces defensively — DeleteFace removes a whole
     // account when its last face is deleted, so this should never occur.

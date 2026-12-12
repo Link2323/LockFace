@@ -1,6 +1,6 @@
 # `users.dat` 持久化契约
 
-本文定义 LockFace 凭据数据库 V8 契约。实现事实源是 [`storage/credential_store.h`](../../storage/credential_store.h) 和 [`storage/credential_store.cpp`](../../storage/credential_store.cpp)。不要根据本文单独重写解析器；修改格式时必须同步所有消费者。
+本文定义 LockFace 凭据数据库 V8 契约。公共头校验由服务与登录磁贴复用 [common/credential_header.h](../../common/credential_header.h)。存储实现事实源是 [`storage/credential_store.h`](../../storage/credential_store.h) 和 [`storage/credential_store.cpp`](../../storage/credential_store.cpp)。不要根据本文单独重写解析器；修改格式时必须同步所有消费者。
 
 ## 位置与安全属性
 
