@@ -30,7 +30,8 @@ struct CredentialSerializationTestAccess {
         std::wstring message = facelogin::ipc::BuildAuthSuccessMessage(
             sid, L"user@corp.example", computer, L"OldStoredName", L"dummy-test-only");
         facelogin::SecureWStringGuard messageWipe(message);
-        c.m_state = facelogin::credential_provider::AuthState::Authenticating;
+        c.m_session.Select();
+        if (!c.m_session.Begin()) return E_UNEXPECTED;
         c.OnPipeResponse(true, message);
         return c.PackCredentials(&result);
     }

@@ -36,22 +36,24 @@ static const std::wstring kSuccess =
 struct CredentialConcurrencyTestAccess {
     using Kind = LockFaceCredential::EventKind;
     static std::uint64_t Arm(LockFaceCredential& c) {
-        c.m_state = State::Authenticating;
+        c.m_session.Select();
+        if (c.m_session.State() == State::Ready) c.m_session.Fail(State::Failed);
+        if (facelogin::credential_provider::IsRetryableFailure(c.m_session.State())) c.m_session.Retry();
+        Check(c.m_session.Begin(), "test starts from an eligible round");
         c.m_authDeadline.store(facelogin::ipc::MakeAuthDeadline());
-        ++c.m_generation;
         EnterCriticalSection(&c.m_cs);
         c.m_acceptEvents = true;
         LeaveCriticalSection(&c.m_cs);
-        return c.m_generation;
+        return c.m_session.Generation();
     }
     static void Publish(LockFaceCredential& c, std::uint64_t generation,
                         Kind kind = Kind::Response, const std::wstring& text = kSuccess) {
         c.QueueEvent(kind, generation, true, text);
     }
     static bool Empty(LockFaceCredential& c) { return c.m_pendingEvents.empty(); }
-    static State GetState(LockFaceCredential& c) { return c.m_state; }
+    static State GetState(LockFaceCredential& c) { return c.m_session.State(); }
     static bool Complete(LockFaceCredential& c) {
-        return c.m_state == State::Ready && c.m_sid == L"S-1-5-21-1-2-3-1001" &&
+        return c.m_session.State() == State::Ready && c.m_sid == L"S-1-5-21-1-2-3-1001" &&
             c.m_upn == L"dummy@example.test" && c.m_domain == L"DOMAIN" &&
             c.m_username == L"Dummy" && c.m_password == L"测试:password";
     }
@@ -60,25 +62,26 @@ struct CredentialConcurrencyTestAccess {
     }
     static void Start(LockFaceCredential& c, const std::wstring& name) {
         c.m_testPipeName = name;
-        c.m_selected = true;
+        c.m_session.Select();
         c.StartAuth();
     }
     static void PrepareReportRetry(LockFaceCredential& c, const std::wstring& name) {
         c.m_testPipeName = name;
-        c.m_selected = true;
-        c.m_state = State::Ready;
+        c.m_session.Select();
+        Check(c.m_session.Begin() && c.m_session.Succeed(), "prepare Ready handoff");
     }
     static bool AuthRunning(LockFaceCredential& c) {
-        return c.m_state == State::Authenticating && c.m_hAuthThread && c.m_hAuthStop;
+        return c.m_session.State() == State::Authenticating && c.m_hAuthThread && c.m_hAuthStop;
     }
     static bool Stopped(LockFaceCredential& c) {
         return !c.m_hAuthThread && !c.m_hAuthStop && !c.m_hInputThread && !c.m_hInputStop;
     }
     static std::uint64_t PrepareInput(LockFaceCredential& c) {
-        const auto generation = Arm(c);
-        c.m_state = State::Waiting;
-        c.m_selected = true;
-        return generation;
+        c.m_session.Select();
+        EnterCriticalSection(&c.m_cs);
+        c.m_acceptEvents = true;
+        LeaveCriticalSection(&c.m_cs);
+        return c.m_session.Generation();
     }
     static void InputCandidate(LockFaceCredential& c, HANDLE stop,
                                std::uint64_t generation,
@@ -489,7 +492,27 @@ static void MouseSelectionCancellation() {
     std::cout << "PASS mouse selection cancellation and queued-input teardown\n";
 }
 
+static void TileTransitions() {
+    using facelogin::credential_provider::TileSession;
+    TileSession session;
+    Check(!session.Begin() && !session.Succeed(), "unselected tile cannot authenticate");
+    Check(!session.Select() && session.Begin() && !session.Begin(), "only one live round");
+    const auto first = session.Generation();
+    Check(session.Deselect() && !session.Current(first) && !session.Succeed() &&
+          session.State() == State::Waiting, "deselection aborts and invalidates old events");
+    session.Select();
+    Check(session.Begin() && session.Fail(State::Error), "retryable connection failure");
+    session.Deselect();
+    Check(!session.Retry() && !session.Select() && !session.Begin() &&
+          session.Retry() && session.Begin(), "only explicit selected retry starts another round");
+    Check(session.Succeed() && !session.Deselect() && session.Select() && !session.Begin(),
+          "ready survives re-enumeration");
+    Check(session.Fail(State::Failed) && !session.Succeed() && session.Retry(),
+          "OS rejection ends Ready and requires retry");
+}
+
 int main() {
+    TileTransitions();
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
     ComFactoryOwnership();
     WaitingPromptTiming();

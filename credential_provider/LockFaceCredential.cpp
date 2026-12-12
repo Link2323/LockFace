@@ -450,13 +450,13 @@ void LockFaceCredential::DispatchEvent() {
         m_pendingEvents.pop_front();
     }
     LeaveCriticalSection(&m_cs);
-    if (!event || event->generation != m_generation) return;
+    if (!event || !m_session.Current(event->generation)) return;
     switch (event->kind) {
     case EventKind::Input:
         StopInputDetectionThread();
-        if (!m_selected) return;
-        if (facelogin::credential_provider::IsRetryableFailure(m_state)) StartExplicitRetry();
-        else if (m_state == State::Waiting) StartAuth();
+        if (!m_session.Selected()) return;
+        if (facelogin::credential_provider::IsRetryableFailure(m_session.State())) StartExplicitRetry();
+        else if (m_session.State() == State::Waiting) StartAuth();
         break;
     case EventKind::WaitingPrompt:
         // Show/hide transitions are level-driven by the watcher, which
@@ -465,7 +465,7 @@ void LockFaceCredential::DispatchEvent() {
         // cycle. The STA must not re-veto here — a vetoed show would leave
         // the watcher's visible-state mirror true and lose the prompt for the
         // rest of the round.
-        if (m_selected && m_state == State::Waiting) {
+        if (m_session.Selected() && m_session.State() == State::Waiting) {
             SetStatusText(event->success ? WaitingPrompt() : L"");
             NotifyStatusText();
         }
@@ -478,7 +478,7 @@ void LockFaceCredential::DispatchEvent() {
         OnPipeResponse(event->success, event->message);
         break;
     case EventKind::ConnectFailure:
-        if (m_state == State::Authenticating) {
+        if (m_session.State() == State::Authenticating) {
             PresentRetryableFailure(event->success ? State::Failed : State::Error,
                 event->success ? facelogin::ui::Text(L"识别超时，请重试") : facelogin::ui::Text(L"人脸登录服务不可用"), false);
         }
@@ -497,19 +497,17 @@ void LockFaceCredential::StopBackgroundWork() {
 #ifdef FACELOGIN_CONCURRENCY_TESTS
     if (m_testBarrier) m_testBarrier(3);
 #endif
-    m_selected = false;
-    ++m_generation;
+    const bool aborted = m_session.Deselect();
     StopInputDetectionThread();
     StopAuthThread();
     EnterCriticalSection(&m_cs);
     m_pendingEvents.clear();
     LeaveCriticalSection(&m_cs);
     // Preserve a completed Ready handoff across success re-enumeration.
-    if (m_state != State::Ready) {
+    if (m_session.State() != State::Ready) {
         facelogin::SecureClearWString(m_password);
         ClearPackedCredentials();
-        if (m_state == State::Authenticating) {
-            m_state = State::Waiting;
+        if (aborted) {
             SetStatusText(L"");  // Waiting renders blank until its prompt event
         }
     }
@@ -526,11 +524,11 @@ void LockFaceCredential::NotifyStatusText() {
 void LockFaceCredential::NotifyTileFields(bool failure, bool showRetryHint) {
     AssertOwner();
     auto events = m_pCredentialEvents;
-    const auto generation = m_generation;
+    const auto generation = m_session.Generation();
     if (!events) return;
     events->SetFieldState(this, kFieldSwitchLink,
         failure ? CPFS_HIDDEN : CPFS_DISPLAY_IN_DESELECTED_TILE);
-    if (generation != m_generation || events.Get() != m_pCredentialEvents.Get()) return;
+    if (!m_session.Current(generation) || events.Get() != m_pCredentialEvents.Get()) return;
     events->SetFieldState(this, kFieldRetryHint,
         showRetryHint ? CPFS_DISPLAY_IN_SELECTED_TILE : CPFS_HIDDEN);
 }
@@ -577,7 +575,7 @@ STDMETHODIMP LockFaceCredential::Advise(ICredentialProviderCredentialEvents* pcp
     // auth round, don't restart the flow.  This prevents an infinite
     // loop where OnPipeResponse → CredentialsChanged → Advise()
     // overwrites Ready back to Authenticating.
-    if (m_state == State::Ready && (!m_password.empty() || m_packedCreds)) {
+    if (m_session.State() == State::Ready && (!m_password.empty() || m_packedCreds)) {
         FACELOGIN_INFO(L"Advise: credentials already ready, skipping auth restart");
         return S_OK;
     }
@@ -591,7 +589,7 @@ STDMETHODIMP LockFaceCredential::Advise(ICredentialProviderCredentialEvents* pcp
     // PresentRetryableFailure/SetSelected, i.e. strictly while this tile is
     // the selected one. ArmFailureRetryDetection selects retry-round edge
     // semantics itself.
-    if (facelogin::credential_provider::IsRetryableFailure(m_state)) {
+    if (facelogin::credential_provider::IsRetryableFailure(m_session.State())) {
         FACELOGIN_INFO(L"Advise: terminal failure — retry watcher NOT started "
                        L"here (armed tile-scoped instead)");
         return S_OK;
@@ -599,7 +597,7 @@ STDMETHODIMP LockFaceCredential::Advise(ICredentialProviderCredentialEvents* pcp
 
     // Guard: if we're already authenticating and have a live pipe,
     // don't create a second connection.
-    if (m_state == State::Authenticating && m_hAuthThread) {
+    if (m_session.State() == State::Authenticating && m_hAuthThread) {
         FACELOGIN_INFO(L"Advise: already authenticating, skipping auth restart");
         return S_OK;
     }
@@ -613,7 +611,7 @@ STDMETHODIMP LockFaceCredential::Advise(ICredentialProviderCredentialEvents* pcp
     // watcher only when the user actually lands on this tile.
     // (CredUI/PLAP never reach this point — SetUsageScenario already
     // returned E_NOTIMPL for them.)
-    if (!facelogin::credential_provider::ShouldStartInputDetection(m_state)) {
+    if (!facelogin::credential_provider::ShouldStartInputDetection(m_session.State())) {
         FACELOGIN_INFO(L"Advise: state does not permit passive input detection");
         return S_OK;
     }
@@ -636,15 +634,7 @@ STDMETHODIMP LockFaceCredential::UnAdvise() {
 
 STDMETHODIMP LockFaceCredential::SetSelected(BOOL* pbAutoLogon) {
     AssertOwner();
-    m_selected = true;
-    if (m_state == State::Ready) {
-        // Credentials ready (bg thread finished auth):
-        // enable auto-logon so LogonUI calls GetSerialization to pack creds.
-        *pbAutoLogon = TRUE;
-    } else {
-        // Still Waiting: no auto-logon; we wait for the bg thread.
-        *pbAutoLogon = FALSE;
-    }
+    *pbAutoLogon = m_session.Select() ? TRUE : FALSE;
 
     // The user actually landed on this tile (LogonUI focuses it right after
     // the Advise pass of the same enumeration round — milliseconds apart),
@@ -654,9 +644,9 @@ STDMETHODIMP LockFaceCredential::SetSelected(BOOL* pbAutoLogon) {
     // deselect restarts the watcher the same way; a re-selected FAILED tile
     // re-arms the failure watcher with fresh-edge semantics, so the tail of
     // the key/click that performed the re-selection cannot trigger a retry.
-    if (facelogin::credential_provider::ShouldStartInputDetection(m_state) &&
+    if (facelogin::credential_provider::ShouldStartInputDetection(m_session.State()) &&
         !m_inputThreadRunning) {
-        if (facelogin::credential_provider::IsRetryableFailure(m_state)) {
+        if (facelogin::credential_provider::IsRetryableFailure(m_session.State())) {
             FACELOGIN_INFO(L"SetSelected: re-arming passive retry detection");
             ArmFailureRetryDetection();
         } else {
@@ -672,7 +662,7 @@ STDMETHODIMP LockFaceCredential::SetDeselected() {
     Microsoft::WRL::ComPtr<LockFaceCredential> lifetime(this);
     AssertOwner();
     StopBackgroundWork();
-    if (m_state == State::Waiting) {
+    if (m_session.State() == State::Waiting) {
         // Blank, not the prompt: re-selecting this tile can trigger from the
         // selecting key's release edge, and a pre-shown prompt would flash
         // before "正在识别...". The prompt returns via the re-armed watcher
@@ -712,7 +702,7 @@ STDMETHODIMP LockFaceCredential::GetFieldState(
         // only. The failure tile carries NO link: retries there are
         // input-triggered (ArmFailureRetryDetection) and the retry-hint field
         // carries the hint instead.
-        *pcpfs = facelogin::credential_provider::IsRetryableFailure(m_state)
+        *pcpfs = facelogin::credential_provider::IsRetryableFailure(m_session.State())
             ? CPFS_HIDDEN
             : CPFS_DISPLAY_IN_DESELECTED_TILE;
         break;
@@ -723,7 +713,7 @@ STDMETHODIMP LockFaceCredential::GetFieldState(
         // a re-selected tile has SetSelected-armed detection, so the hint
         // is truthful by the time it renders. The one unarmed case (dead
         // service) hides it in-place from PresentRetryableFailure.
-        *pcpfs = facelogin::credential_provider::IsRetryableFailure(m_state)
+        *pcpfs = facelogin::credential_provider::IsRetryableFailure(m_session.State())
             ? CPFS_DISPLAY_IN_SELECTED_TILE
             : CPFS_HIDDEN;
         break;
@@ -744,7 +734,7 @@ STDMETHODIMP LockFaceCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz) {
         return SHStrDupW(facelogin::ui::Text(L"人脸登录"), ppwsz);
 
     case kFieldStatus:
-        switch (m_state) {
+        switch (m_session.State()) {
         case State::Waiting:
             // Blank until the watcher's quiet-round signal arrives (see
             // kWaitingPrompt); every Waiting entry resets m_statusText empty.
@@ -765,9 +755,9 @@ STDMETHODIMP LockFaceCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz) {
             if (!snapshot.empty()) {
                 return SHStrDupW(snapshot.c_str(), ppwsz);
             }
-            return SHStrDupW(m_state == State::Authenticating || m_state == State::Ready
+            return SHStrDupW(m_session.State() == State::Authenticating || m_session.State() == State::Ready
                                  ? facelogin::ui::Text(L"正在识别...")
-                                 : m_state == State::Failed
+                                 : m_session.State() == State::Failed
                                        ? facelogin::ui::Text(L"人脸识别失败")
                                        : facelogin::ui::Text(L"人脸登录服务不可用"),
                              ppwsz);
@@ -847,7 +837,7 @@ STDMETHODIMP LockFaceCredential::CommandLinkClicked(DWORD dwFieldID) {
     Microsoft::WRL::ComPtr<LockFaceCredential> lifetime(this);
     AssertOwner();
     if (dwFieldID == kFieldSwitchLink) {
-        if (facelogin::credential_provider::IsRetryableFailure(m_state)) {
+        if (facelogin::credential_provider::IsRetryableFailure(m_session.State())) {
             // UI-unreachable since the failure tile hides the switch link —
             // kept as defense (a hidden command link must still do the right
             // thing if LogonUI ever dispatches it, e.g. via keyboard focus).
@@ -883,24 +873,24 @@ STDMETHODIMP LockFaceCredential::GetSerialization(
     // Unlock scenario: if we're in Waiting state, the background input-
     // detection thread is still waiting for user input. Return "not
     // finished" — no credentials yet.
-    if (m_state == State::Waiting) {
+    if (m_session.State() == State::Waiting) {
         FACELOGIN_DEBUG(L"GetSerialization: still Waiting for user input");
         return S_OK;
     }
 
     // If we're in Error state, service is not available — don't block login
-    if (m_state == State::Error) {
+    if (m_session.State() == State::Error) {
         *pcpgsr = CPGSR_NO_CREDENTIAL_FINISHED;
         return S_OK;
     }
 
     // Auth failed earlier — don't retry, let user use password
-    if (m_state == State::Failed) {
+    if (m_session.State() == State::Failed) {
         *pcpgsr = CPGSR_NO_CREDENTIAL_FINISHED;
         return S_OK;
     }
 
-    if (m_state == State::Authenticating) {
+    if (m_session.State() == State::Authenticating) {
         // The background reader enforces this deadline even without LogonUI polls.
         const auto authDeadline = m_authDeadline.load();
         if (authDeadline != facelogin::ipc::AuthDeadline{} &&
@@ -1001,25 +991,24 @@ STDMETHODIMP LockFaceCredential::ReportResult(
 
 void LockFaceCredential::StartAuth() {
     AssertOwner();
-    if (!m_selected || m_state == State::Authenticating || m_state == State::Ready) return;
+    if (!m_session.CanStart()) return;
     StopInputDetectionThread();
     StopAuthThread();
     if (!EnsureDispatcher()) {
         PresentRetryableFailure(State::Error, facelogin::ui::Text(L"人脸登录服务不可用"));
         return;
     }
-    ++m_generation;
+    if (!m_session.Begin()) return;
     EnterCriticalSection(&m_cs);
     m_acceptEvents = true;
     m_pendingEvents.clear();
     LeaveCriticalSection(&m_cs);
     const auto deadline = facelogin::ipc::MakeAuthDeadline();
     m_authDeadline.store(deadline);
-    m_state = State::Authenticating;
     SetStatusText(facelogin::ui::Text(L"正在识别..."));
     m_hAuthStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     auto context = new (std::nothrow) WorkerContext{
-        this, m_hAuthStop, m_generation, deadline, m_inputDetectionRound};
+        this, m_hAuthStop, m_session.Generation(), deadline, m_inputDetectionRound};
 #ifdef FACELOGIN_CONCURRENCY_TESTS
     if (context && !m_testPipeName.empty()) context->pipeName = m_testPipeName.c_str();
 #endif
@@ -1086,7 +1075,7 @@ void LockFaceCredential::StopAuthThread() {
 
 void LockFaceCredential::StartInputDetectionThread() {
     AssertOwner();
-    if (!m_selected || !EnsureDispatcher()) return;
+    if (!m_session.Selected() || !EnsureDispatcher()) return;
     if (m_inputThreadRunning) {
         FACELOGIN_WARN(L"StartInputDetectionThread: thread already running");
         return;
@@ -1112,7 +1101,7 @@ void LockFaceCredential::StartInputDetectionThread() {
     m_acceptEvents = true;
     LeaveCriticalSection(&m_cs);
     auto context = new (std::nothrow) WorkerContext{
-        this, m_hInputStop, m_generation, {}, m_inputDetectionRound};
+        this, m_hInputStop, m_session.Generation(), {}, m_inputDetectionRound};
     if (!context) {
         CloseHandle(m_hInputStop);
         m_hInputStop = nullptr;
@@ -1160,7 +1149,7 @@ void LockFaceCredential::StopInputDetectionThread() {
 }
 
 void LockFaceCredential::ArmFailureRetryDetection() {
-    if (!m_selected || m_inputThreadRunning) {
+    if (!m_session.Selected() || m_inputThreadRunning) {
         return;
     }
 
@@ -1289,7 +1278,7 @@ void LockFaceCredential::ClearPackedCredentials() {
 
 HRESULT LockFaceCredential::SwitchToPasswordProvider() {
     StopBackgroundWork();
-    m_state = State::Failed;
+    m_session.Fail(State::Failed);
     TriggerReEnumeration();
 
     // Also return NO_CREDENTIAL_FINISHED to deselect our tile
@@ -1312,9 +1301,9 @@ void LockFaceCredential::OnPipeStatus(const std::wstring& message) {
     AssertOwner();
     // A deselection may have torn the pipe down mid-flight; a late status
     // from that round must not overwrite the reset idle prompt.
-    if (!facelogin::credential_provider::ShouldProcessPipeResponse(m_state)) {
+    if (!facelogin::credential_provider::ShouldProcessPipeResponse(m_session.State())) {
         FACELOGIN_INFO(L"OnPipeStatus: dropped late status in state=%d",
-                       static_cast<int>(m_state));
+                       static_cast<int>(m_session.State()));
         return;
     }
     SetStatusText(message);
@@ -1328,9 +1317,9 @@ void LockFaceCredential::OnPipeResponse(bool success, const std::wstring& messag
     // Same late-result guard as OnPipeStatus: a response delivered after the
     // tile was deselected (auth aborted, state reset to Waiting) is stale
     // and must not overwrite state, credentials or tile text.
-    if (!facelogin::credential_provider::ShouldProcessPipeResponse(m_state)) {
+    if (!facelogin::credential_provider::ShouldProcessPipeResponse(m_session.State())) {
         FACELOGIN_INFO(L"OnPipeResponse: dropped late result in state=%d",
-                       static_cast<int>(m_state));
+                       static_cast<int>(m_session.State()));
         return;
     }
     if (success) {
@@ -1342,18 +1331,18 @@ void LockFaceCredential::OnPipeResponse(bool success, const std::wstring& messag
                           result.domain.c_str(), result.username.c_str(),
                           result.upn.c_str());
             // NOTE: the password itself is never logged — only metadata.
+            if (!m_session.Succeed()) return;
             m_sid = result.sid;
             m_upn = result.upn;
             m_domain = result.domain;
             m_username = result.username;
             facelogin::SecureClearWString(m_password);
             m_password.swap(result.password);
-            m_state = State::Ready;
             // Leave the in-flight status ("正在识别...") untouched: no
             // success banner, and keeping the current text avoids a visible
             // jump before LogonUI switches to its own welcome animation.
             // Ask LogonUI to call GetSerialization again right away
-            if (facelogin::credential_provider::ShouldReenumerateAfterTerminal(m_state)) {
+            if (facelogin::credential_provider::ShouldReenumerateAfterTerminal(m_session.State())) {
                 TriggerReEnumeration();
             }
             return;
@@ -1382,15 +1371,14 @@ void LockFaceCredential::OnPipeResponse(bool success, const std::wstring& messag
 void LockFaceCredential::PresentRetryableFailure(
     State failureState,
     const std::wstring& statusText, bool armRetry) {
-    if (!facelogin::credential_provider::IsRetryableFailure(failureState)) {
+    AssertOwner();
+    if (!m_session.Fail(failureState)) {
         FACELOGIN_ERROR(L"PresentRetryableFailure called with non-failure state=%d",
                         static_cast<int>(failureState));
         return;
     }
 
-    AssertOwner();
     StopAuthThread();
-    m_state = failureState;
     facelogin::SecureClearWString(m_password);
     m_authDeadline.store({});
     SetStatusText(statusText.empty() ? facelogin::ui::Text(L"人脸识别失败") : statusText);
@@ -1418,9 +1406,9 @@ void LockFaceCredential::PresentRetryableFailure(
     // A failed connection retains the existing no-passive-retry behavior.
     // Service terminal failures and Windows rejection can re-arm while selected.
     if (armRetry) ArmFailureRetryDetection();
-    const auto generation = m_generation;
+    const auto generation = m_session.Generation();
     NotifyStatusText();
-    if (generation != m_generation) return;
+    if (!m_session.Current(generation)) return;
     NotifyTileFields(true, m_inputThreadRunning);
     FACELOGIN_INFO(L"Terminal failure shown in-place; passive retry %s",
                    m_inputThreadRunning ? L"re-armed" : L"not armed (service down)");
@@ -1428,15 +1416,11 @@ void LockFaceCredential::PresentRetryableFailure(
 
 void LockFaceCredential::StartExplicitRetry() {
     AssertOwner();
-    if (!facelogin::credential_provider::IsRetryableFailure(m_state)) {
-        return;
-    }
-
+    if (!m_session.Retry()) return;
     StopAuthThread();
-    m_state = State::Waiting;
-    const auto generation = m_generation;
+    const auto generation = m_session.Generation();
     NotifyTileFields(false, false);
-    if (generation == m_generation && m_selected) StartAuth();
+    if (m_session.Current(generation) && m_session.CanStart()) StartAuth();
 }
 
 // ============================================================================

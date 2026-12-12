@@ -28,6 +28,7 @@
 
 ### 线程与事件生命周期
 
+- `auth_interaction_policy.h` 中的 `TileSession` 在 STA 上维护选中状态、认证状态和事件代次。取消选中使旧事件失效，保留已就绪的交付和失败状态。显式重试必须先选中磁贴，回调重入后再次检查代次。
 - Credential 的认证状态、账户字段、密码、序列化缓存、COM 事件接口和线程句柄只由创建它的 STA 访问。输入 watcher 只发布输入边沿；独立认证线程独占 `PipeClient`，同步执行连接、请求及 `ReadResponses`，不再另建管道读取线程。
 - 后台通过 `m_cs` 保护的值消息队列及 `PostMessage` 唤醒 STA 的 message-only window；后台不读取认证状态、不调用 COM，也不等待 UI 回调。STA 在通知前完成整组状态更新；所有 getter 因而看到同一线程的完整状态。此方案替代审计最初的 GIT 建议，避免 STA join 与后台同步 COM 调用互等；依据 [COM STA 消息循环约定](https://learn.microsoft.com/windows/win32/com/single-threaded-apartments)。
 - `SetDeselected`、Credential/Provider `UnAdvise` 和 Provider 析构先关闭队列入口、使 generation 失效，再取消并 join 输入/认证线程，最后擦除排队消息并释放相应事件引用。取消、join 时不持队列锁、不调用外部 COM；认证线程的停止事件一直保留到 pending I/O 回收和线程退出之后。

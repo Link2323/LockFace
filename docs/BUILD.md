@@ -70,6 +70,8 @@ cmake --build build --config Release --target EnrollmentSupportTest IpcProtocolT
 
 `EnrollmentSupportTest` 使用独立命名管道和自动清理的临时日志目录，覆盖服务请求/ACK、拒绝与断开响应，以及日志编码、截尾和正在写入的日志清空；另以可控时钟验证注册采集断流超时和重复缓存帧不续期，并验证人脸管理更改已落盘但服务未确认时的结果和重载。
 
+`TemplateLearnerTest` 保留真实工作线程，通过可控时钟验证延迟处理、间隔边界和跨日衰减。`CredentialStoreTest` 还以临时数据库和实际时钟验证认证后学习、查询与删除的衔接。
+
 凭据保护回归：`CredentialStoreTest` 验证 V8 加密模板往返、缓存清理、其他身份拒绝、密文/外层 header 篡改拒绝和未升级 V6/V7 拒绝；SYSTEM 专用迁移用例在普通用户进程中明确跳过。`EnrollmentSupportTest` 验证假服务管道在端点身份验证失败时收不到密码或模板字节，并验证管理消息编解码、本人元数据、批量保存、容量失败及 SID 冒用拒绝。
 
 可用 `build/tools/credential_store/Release/CredentialStoreTest.exe --benchmark-unseal` 测量真实 V8 `RestorePlaintext` 加清理：仅创建临时合成数据，5 账户/15 模板、1,000 轮，输出中位数/P95/最大值，结束自动清理；当前身份的基准不能代替 SYSTEM/Session 0 锁屏对照。

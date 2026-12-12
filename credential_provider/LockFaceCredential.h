@@ -170,7 +170,7 @@ private:
     Microsoft::WRL::ComPtr<ICredentialProviderEvents> m_pProviderEvents;
     UINT_PTR m_upAdviseContext = 0;
 
-    State m_state = State::Waiting;
+    facelogin::credential_provider::TileSession m_session;
 #ifdef FACELOGIN_CONCURRENCY_TESTS
     std::function<void(int)> m_testBarrier;
     std::wstring m_testPipeName;
@@ -181,8 +181,6 @@ private:
     wchar_t m_dispatchClass[80]{};
     std::deque<std::unique_ptr<PendingEvent>> m_pendingEvents;
     bool m_acceptEvents = false; // protected by m_cs
-    std::uint64_t m_generation = 0; // owner only; copied into WorkerContext
-    bool m_selected = false;
     HANDLE m_hAuthThread = nullptr;
     HANDLE m_hAuthStop = nullptr;
 

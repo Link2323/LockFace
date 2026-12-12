@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace facelogin::credential_provider {
 
 // Keep the lock-screen interaction policy independent from COM plumbing so
@@ -50,5 +52,62 @@ constexpr bool ShouldAbortAuthOnDeselect(AuthState state) noexcept {
 constexpr bool ShouldProcessPipeResponse(AuthState state) noexcept {
     return state == AuthState::Authenticating;
 }
+
+// Owned by the creating STA. Background workers receive only a generation
+// number. COM callbacks, credentials and thread handles stay in the adapter.
+class TileSession {
+public:
+    AuthState State() const noexcept { return state; }
+    bool Selected() const noexcept { return selected; }
+    std::uint64_t Generation() const noexcept { return generation; }
+    bool Current(std::uint64_t token) const noexcept { return token == generation; }
+
+    bool Select() noexcept {
+        selected = true;
+        return state == AuthState::Ready;
+    }
+
+    // Invalidate published events before waiting for workers. Preserve Ready
+    // through re-enumeration and preserve the explicit retry rule on failure.
+    bool Deselect() noexcept {
+        selected = false;
+        ++generation;
+        const bool aborted = ShouldAbortAuthOnDeselect(state);
+        if (aborted) state = AuthState::Waiting;
+        return aborted;
+    }
+
+    bool CanStart() const noexcept { return selected && state == AuthState::Waiting; }
+    bool Begin() noexcept {
+        if (!CanStart()) return false;
+        ++generation;
+        state = AuthState::Authenticating;
+        return true;
+    }
+
+    bool Succeed() noexcept {
+        if (!ShouldProcessPipeResponse(state)) return false;
+        state = AuthState::Ready;
+        return true;
+    }
+
+    // Also covers a Windows rejection after a Ready handoff.
+    bool Fail(AuthState failure) noexcept {
+        if (!IsRetryableFailure(failure)) return false;
+        state = failure;
+        return true;
+    }
+
+    bool Retry() noexcept {
+        if (!selected || !IsRetryableFailure(state)) return false;
+        state = AuthState::Waiting;
+        return true;
+    }
+
+private:
+    AuthState state = AuthState::Waiting;
+    std::uint64_t generation = 0;
+    bool selected = false;
+};
 
 } // namespace facelogin::credential_provider
