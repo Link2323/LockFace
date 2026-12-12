@@ -12,6 +12,7 @@ struct AppConfig {
     // Camera rotation in degrees clockwise. Valid: 0, 90, 180, 270.
     // Use when the camera is physically mounted in a non-standard
     // orientation (e.g., vertical PC mount / sideways webcam).
+    bool           exposure_control       = true;
     int            camera_rotation        = 0;
     // SFace trial forces learning off until model-specific gates are validated.
     // Dormant R50 learning parameters below are retained only for future research.

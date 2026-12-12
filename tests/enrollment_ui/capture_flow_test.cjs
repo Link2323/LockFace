@@ -1245,6 +1245,24 @@ test('showScreen swaps flow screens directly and keeps the tab tracker on cam', 
   assert.equal(p.app.nav.tab(), 'cam');
 });
 
+test('exposure opt-out loads, saves and resets to the legacy default', () => {
+  const p = page();
+  p.app.settings.load();
+  const lockface = p.element('cfg-exposure-lockface');
+  const camera = p.element('cfg-exposure-camera');
+  assert.deepEqual([lockface.checked, camera.checked], [true, false]);
+  p.state.config.exposure_control = false;
+  p.app.settings.load();
+  assert.deepEqual([lockface.checked, camera.checked], [false, true]);
+  p.app.settings.resetDefaults();
+  assert.deepEqual([lockface.checked, camera.checked], [true, false]);
+  lockface.checked = false;
+  camera.checked = true;
+  p.app.settings.save();
+  [...p.timeouts.values()].forEach(fn => fn());
+  assert.equal(JSON.parse(p.calls.setConfig[0]).exposure_control, false);
+});
+
 test('saving settings round-trips non-UI config keys through the loaded snapshot', () => {
   const p = page();
   p.app.settings.load();

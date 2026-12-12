@@ -237,8 +237,7 @@
       </div>
       <div class="field">
         <div class="label-row">
-          <label><span data-i18n="camera_rotation">摄像头旋转</span></label>
-          <span class="hint"><span data-i18n="no_adjustment_needed_for_a_normally_mounted">正常安装无需调整</span></span>
+          <label for="cfg-rotation" data-i18n="camera_rotation">摄像头旋转</label>
         </div>
         <select id="cfg-rotation">
           <option value="0" data-i18n="no_rotation_0">不旋转 (0°)</option>
@@ -247,6 +246,18 @@
           <option value="270" data-i18n="270_clockwise">顺时针 270°</option>
         </select>
       </div>
+      <div class="field">
+        <div class="label-row">
+          <span class="field-title" id="exposure-title" data-i18n="exposure_control">摄像头曝光与增益</span>
+        </div>
+        <div class="seg seg-pair" role="radiogroup" aria-labelledby="exposure-title">
+          <input type="radio" name="exposure-mode" id="cfg-exposure-lockface" checked>
+          <label for="cfg-exposure-lockface" data-i18n="exposure_lockface">LockFace 自动调节</label>
+          <input type="radio" name="exposure-mode" id="cfg-exposure-camera">
+          <label for="cfg-exposure-camera" data-i18n="exposure_camera">沿用摄像头设置</label>
+          <span class="seg-thumb"></span>
+        </div>
+      </div>
     </div>
 
     <div class="set-group">
@@ -254,7 +265,6 @@
       <div class="field">
         <div class="label-row">
           <label><span data-i18n="unlock_mode">解锁档位</span></label>
-          <span class="hint"><span data-i18n="frames_checked_for_liveness">活体检测计帧数</span></span>
         </div>
         <div class="seg" id="cfg-unlockframes">
           <input type="radio" name="unlock-tier" id="cfg-unlockframes-0" value="0"
@@ -268,7 +278,6 @@
           <label for="cfg-unlockframes-2"><span data-i18n="fastest_2_frames">极速 2 帧</span></label>
           <span class="seg-thumb"></span>
         </div>
-        <p class="dim"><span data-i18n="faster_modes_check_fewer_frames_and_provide">档位越快活体检测次数越少，防照片攻击的证据也越少。</span></p>
       </div>
 
       <div class="field">

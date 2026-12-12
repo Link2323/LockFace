@@ -24,6 +24,7 @@ func EnsureConfigDefaults(configPath string) error {
 		"recognizer_model":          "opencv-sface-2021dec",
 		"match_threshold":           defaultMatchThreshold,
 		"anti_spoof_threshold":      defaultAntiSpoofThreshold,
+		"exposure_control":          true,
 		"camera_rotation":           0,
 		"camera_device":             "",
 		"ema_learning":              false,

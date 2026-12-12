@@ -121,6 +121,7 @@ std::string ConfigToJson(const AppConfig& cfg) {
     ss << "{\n";
     ss << "  "; jsonWriteString(ss, "match_threshold"); ss << ": " << cfg.match_threshold << ",\n";
     ss << "  "; jsonWriteString(ss, "anti_spoof_threshold"); ss << ": " << cfg.anti_spoof_threshold << ",\n";
+    ss << "  "; jsonWriteString(ss, "exposure_control"); ss << ": " << (cfg.exposure_control ? "true" : "false") << ",\n";
     ss << "  "; jsonWriteString(ss, "camera_rotation"); ss << ": " << cfg.camera_rotation << ",\n";
     ss << "  "; jsonWriteString(ss, "camera_device"); ss << ": "; jsonWriteString(ss, cfg.camera_device); ss << ",\n";
     ss << "  "; jsonWriteString(ss, "ema_learning"); ss << ": " << (cfg.ema_learning ? "true" : "false") << ",\n";
@@ -159,6 +160,7 @@ AppConfig ConfigFromJson(const std::string& json) {
                        cfg.anti_spoof_threshold);
         cfg.anti_spoof_threshold = 0.28f;
     }
+    cfg.exposure_control = jsonGetString(json, "exposure_control") != "false";
     int rotation = jsonGetInt(json, "camera_rotation", 0);
     // Only accept 0/90/180/270; anything else silently does nothing in
     // RotateFrame, so fall back to 0 and log it — a configured-but-ignored

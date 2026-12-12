@@ -227,6 +227,7 @@ std::vector<uint8_t> EncodeConfig(const WorkerConfig& config) {
     writer.WriteI32(config.authTimeoutSeconds);
     writer.WriteWString(config.cameraDevice);
     writer.WriteI32(config.unlockFrames);
+    writer.WriteU32(config.exposureControl ? 1u : 0u);
     return writer.Data();
 }
 
@@ -235,9 +236,11 @@ bool DecodeConfig(const std::vector<uint8_t>& payload, WorkerConfig& config) {
     int32_t rotation = 0;
     int32_t timeout = 0;
     int32_t unlockFrames = 0;
+    uint32_t exposureControl = 0;
     if (!reader.ReadI32(rotation) ||
         !reader.ReadFloat(config.antiSpoofThreshold) || !reader.ReadI32(timeout) ||
         !reader.ReadWString(config.cameraDevice) || !reader.ReadI32(unlockFrames) ||
+        !reader.ReadU32(exposureControl) || exposureControl > 1 ||
         !reader.Done()) {
         return false;
     }
@@ -251,6 +254,7 @@ bool DecodeConfig(const std::vector<uint8_t>& payload, WorkerConfig& config) {
     config.cameraRotation = rotation;
     config.authTimeoutSeconds = timeout;
     config.unlockFrames = unlockFrames;
+    config.exposureControl = exposureControl != 0;
     return true;
 }
 

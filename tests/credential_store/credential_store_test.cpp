@@ -225,6 +225,11 @@ void TestThresholds() {
     Check(facelogin::EmbeddingThresholdForDim(1.00f, 512) == 0.0f,
           "R50 dimensions cannot authenticate with this build");
     auto old = facelogin::ConfigFromJson(R"({"match_threshold":0.8,"ema_learning":true,"camera_rotation":90})");
+    Check(old.exposure_control, "legacy settings keep exposure control enabled");
+    auto disabled = facelogin::ConfigFromJson(R"({"exposure_control":false})");
+    Check(!disabled.exposure_control &&
+          !facelogin::ConfigFromJson(facelogin::ConfigToJson(disabled)).exposure_control,
+          "exposure opt-out survives config round trip");
     Check(old.match_threshold == 1.0f && !old.ema_learning && old.camera_rotation == 90,
           "old config resets recognizer settings while retaining camera settings");
     auto fresh = facelogin::ConfigFromJson(R"({"recognizer_model":"opencv-sface-2021dec","match_threshold":0.95,"ema_learning":true})");

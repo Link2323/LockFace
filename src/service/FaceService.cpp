@@ -265,6 +265,7 @@ std::shared_ptr<AuthWorkerClient> FaceService::LoadAuthenticationWorker(
     auth_worker::WorkerConfig workerConfig;
     // The production service remains in Session 0, where the worker always
     // uses the proven DirectShow path.
+    workerConfig.exposureControl = appConfig.exposure_control;
     workerConfig.cameraRotation = appConfig.camera_rotation;
     workerConfig.antiSpoofThreshold = appConfig.anti_spoof_threshold;
     workerConfig.authTimeoutSeconds = ipc::AUTH_TIMEOUT_SECONDS;

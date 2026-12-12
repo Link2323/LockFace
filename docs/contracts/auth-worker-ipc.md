@@ -1,6 +1,6 @@
 # 认证 worker 私有 IPC 契约
 
-当前协议版本为 **9**：只接受 128 维 SFace 嵌入，`WorkerConfig` 携带三档解锁档位 `unlockFrames`。
+当前协议版本为 **10**。只接受 128 维 SFace 嵌入，`WorkerConfig` 携带解锁档位和曝光控制开关。
 
 本文是 `LockFaceService.exe` 父服务与同一 EXE 的 `-auth-worker` 模式之间的线协议事实源。它不替代 Credential Provider 使用的公共命名管道；公共协议见 [`ipc.md`](ipc.md)。实现位于 `src/service/auth_worker_protocol.*`，父端状态机位于 `auth_worker_client.*`。
 
@@ -20,7 +20,7 @@
 ```cpp
 struct MessageHeader {
     uint32_t magic;       // 0x4B574C46，即 "FLWK"
-    uint16_t version;     // 9
+    uint16_t version;     // 10
     uint16_t type;
     uint64_t requestId;
     uint32_t payloadSize;
@@ -68,6 +68,7 @@ wstring cameraDevice
 int32  unlockFrames        // 5/3/2（v9，2026-10-24）：解锁档位——严格 5 帧
                            // （绑定 1/3/5）/ 标准 3 帧 / 极速 2 帧（均每帧
                            // 绑定）；默认 3 = 标准档
+uint32 exposureControl     // v10，0 关闭，1 开启，其他值拒绝
 ```
 
 v5 及之前的线上在该表 `cameraDevice` 之前还有一个 `uint32 lowLightEnhance`；

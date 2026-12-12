@@ -96,6 +96,11 @@ function createSettingsModule(deps) {
     if (idx >= 0 && idx < UNLOCK_TIERS.length) curTierIdx = idx;
   }
 
+  function setExposureMode(enabled) {
+    document.getElementById('cfg-exposure-lockface').checked = enabled;
+    document.getElementById('cfg-exposure-camera').checked = !enabled;
+  }
+
   function loadSettings() {
     loadedConfig = null;
     try {
@@ -105,6 +110,7 @@ function createSettingsModule(deps) {
       // parser starts from defaults, so saving only the UI-managed keys would
       // silently reset non-UI fields (learning gates, alpha, interval, ...).
       document.getElementById('cfg-rotation').value = String(cfg.camera_rotation || 0);
+      setExposureMode(cfg.exposure_control !== false);
       document.getElementById('cfg-learning').checked = cfg.ema_learning === true;
       // Unlock tier {5,3,2}; anything unexpected displays as the standard 3.
       var unlockFrames = Number(cfg.unlock_frames || 3);
@@ -173,6 +179,7 @@ function createSettingsModule(deps) {
       anti_spoof_threshold: parseFloat(document.getElementById('cfg-antispoof-threshold').value),
       camera_rotation: parseInt(document.getElementById('cfg-rotation').value) || 0,
       camera_device: document.getElementById('cfg-camera').value,
+      exposure_control: document.getElementById('cfg-exposure-lockface').checked,
       unlock_frames: UNLOCK_TIERS[tierIdx].frames
     });
     showBanner('settings', lfT("saving_settings_and_waiting_for_the_service"), 'ok', 30000);
@@ -191,6 +198,7 @@ function createSettingsModule(deps) {
   function onResetDefaults() {
     if (saving) return;
     document.getElementById('cfg-rotation').value = '0';
+    setExposureMode(true);
     var camSel = document.getElementById('cfg-camera');
     if (camSel.querySelector('option[value=""]')) camSel.value = '';
     curTierIdx = 1;

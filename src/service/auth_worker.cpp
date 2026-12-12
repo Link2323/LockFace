@@ -433,7 +433,8 @@ int RunAuthenticationWorker(HANDLE parentToWorker, HANDLE workerToParent) {
                                              config.cameraRotation,
                                              config.unlockFrames,
                                              dataDir + L"\\camera_tune.state",
-                                             authStart + std::chrono::seconds(config.authTimeoutSeconds)},
+                                             authStart + budget,
+                                             config.exposureControl},
                           std::move(callbacks));
     const AuthPipelineResult result = pipeline.Run();
     const auto pipelineDoneAt = std::chrono::steady_clock::now();

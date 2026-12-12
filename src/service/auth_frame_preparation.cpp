@@ -83,7 +83,8 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     // settle-loop tune. A replayed gain lands instantly; a replayed
     // exposure settles inside the warmup window. Equal values are never
     // re-written, so an intact driver pays nothing.
-    const auto replay = ReplayExposureState(sensorKnobs, m_config.tuneStatePath);
+    const auto replay = m_config.exposureControl
+        ? ReplayExposureState(sensorKnobs, m_config.tuneStatePath) : ExposureReplay{};
     const bool replayWrote = replay.wrote;
     const auto replayAt = replay.startedAt;
     const bool usingAutoExposure = replay.usingAutoExposure;
@@ -93,7 +94,7 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     // unknown modes and rounds that wrote controls retain latest detection.
     bool manualExposure = false;
     const bool stableSeedMode = usingAutoExposure ||
-        (!replayWrote && sensorKnobs.exposureIsManual &&
+        (m_config.exposureControl && !replayWrote && sensorKnobs.exposureIsManual &&
          sensorKnobs.exposureIsManual(manualExposure) && manualExposure);
 
     // Let auto-exposure settle before the first PAD frame. Adaptive gate
@@ -173,6 +174,9 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
                           > kSeedMaxAgeMs) {
         seed = AuthFrame{};                      // stale seed: grab fresh like the legacy loop
     }
+
+    // Preserve fresh-frame warmup even when the driver owns all controls.
+    if (!m_config.exposureControl) return true;
 
     // Face-priority gain tune (face_gain_tune.h): the trigger measurement
     // reuses the seed's detection, so bright scenes — the common case —

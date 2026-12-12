@@ -11,6 +11,7 @@
 namespace facelogin::auth_worker {
 
 inline constexpr uint32_t kProtocolMagic = 0x4B574C46; // "FLWK"
+// v10: WorkerConfig appends exposureControl (U32 0/1).
 // v9: WorkerConfig.fastUnlock (I32 0/1) became unlockFrames (I32 5/3/2) at
 // the same trailing position — three unlock tiers (strict 5 / standard 3 /
 // ultra-fast 2, AppConfig unlock_frames; binding probes = tier count except
@@ -24,7 +25,7 @@ inline constexpr uint32_t kProtocolMagic = 0x4B574C46; // "FLWK"
 // two trailing floats — the frame's yaw/pitch pose estimates (progressive-
 // learning pose-cone gate, docs/work/in-progress/progressive-learning-v2.md §3). v4
 // appended the pre-normalization recognizer norm.
-inline constexpr uint16_t kProtocolVersion = 9;
+inline constexpr uint16_t kProtocolVersion = 10;
 inline constexpr uint32_t kMaxPayloadBytes = 16 * 1024;
 inline constexpr uint32_t kEmbeddingDimension = static_cast<uint32_t>(kRecognizerDimension);
 // The recognizer L2-normalizes every production embedding before it crosses
@@ -179,6 +180,7 @@ struct WorkerConfig {
     // frames — 5 strict (binds 1/3/5), 3 standard (every frame binds),
     // 2 ultra-fast (every frame binds). Wire format: I32, one of {5,3,2}.
     int unlockFrames = 3;
+    bool exposureControl = true;
 };
 
 // Success-path timing is returned with the terminal message so the worker can

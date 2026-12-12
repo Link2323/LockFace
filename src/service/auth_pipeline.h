@@ -82,6 +82,7 @@ struct AuthPipelineConfig {
     std::wstring tuneStatePath;
     // Hosts pass their original deadline so preparation consumes the same budget.
     ipc::AuthDeadline authDeadline{};
+    bool exposureControl = true;
 };
 
 struct AuthPipelineResult {

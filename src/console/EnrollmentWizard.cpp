@@ -120,9 +120,12 @@ bool EnrollmentWizard::StartPreview() {
         return false;
     }
 
-    m_previewExposure = std::make_unique<PreviewExposure>(
-        *m_webcam, m_dataDir + L"\\camera_tune.state");
-    m_previewExposure->Begin();
+    m_previewExposure.reset();
+    if (m_config.exposure_control) {
+        m_previewExposure = std::make_unique<PreviewExposure>(
+            *m_webcam, m_dataDir + L"\\camera_tune.state");
+        m_previewExposure->Begin();
+    }
 
     std::wstring modelsDir = m_dataDir + L"\\models";
 
@@ -168,7 +171,7 @@ bool EnrollmentWizard::StartPreview() {
         }
     }
 
-    m_previewExposure->Prepare(*m_onnxDetector, m_config.camera_rotation);
+    if (m_previewExposure) m_previewExposure->Prepare(*m_onnxDetector, m_config.camera_rotation);
 
     FACELOGIN_INFO(L"Liveness method: antispoof (mandatory) | Preview started: 1280x720");
 
@@ -222,7 +225,7 @@ bool EnrollmentWizard::StartPreview() {
                                              Utf8ToWstr(cameraDevice))) {
                         FACELOGIN_INFO(L"Preview camera re-initialized (%d/3)",
                                        reinitAttempts);
-                        m_previewExposure->CameraReopened();
+                        if (m_previewExposure) m_previewExposure->CameraReopened();
                         reinitAttempts = 0;
                     } else {
                         FACELOGIN_WARN(L"Preview camera re-init %d/3 failed",
@@ -265,9 +268,11 @@ bool EnrollmentWizard::StartPreview() {
                 (captureActive || minimized || now >= nextDetectDue)) {
                 auto det = m_onnxDetector->DetectLargestFace(frame);
                 if (det) lastFaceSeen = now;
-                m_previewExposure->Observe(frame, det ? &*det : nullptr, frameSequence,
-                    *m_onnxDetector, cameraRotation,
-                    [this] { return !m_frameRunning || m_capture.IsRunning(); });
+                if (m_previewExposure) {
+                    m_previewExposure->Observe(frame, det ? &*det : nullptr, frameSequence,
+                        *m_onnxDetector, cameraRotation,
+                        [this] { return !m_frameRunning || m_capture.IsRunning(); });
+                }
                 lastDet = std::move(det);
                 detectedThisFrame = true;
                 nextDetectDue = now +
@@ -656,7 +661,8 @@ bool EnrollmentWizard::BeginConfigSave(const std::string& json) {
         return false;
     }
 
-    bool cameraChanged = (newConfig.camera_device != m_config.camera_device);
+    const bool cameraChanged = newConfig.camera_device != m_config.camera_device ||
+        newConfig.exposure_control != m_config.exposure_control;
 
     if (!SaveConfig(m_dataDir, newConfig)) {
         FACELOGIN_ERROR(L"Failed to save config.json");
@@ -672,10 +678,9 @@ bool EnrollmentWizard::BeginConfigSave(const std::string& json) {
                   m_config.match_threshold, m_config.anti_spoof_threshold,
                   m_config.camera_rotation);
 
-    // If the camera selection changed and the preview is running, restart the
-    // preview so the new camera takes effect immediately.
+    // The device and exposure controller live for one preview session.
     if (cameraChanged && m_previewRunning) {
-        FACELOGIN_INFO(L"Camera selection changed — restarting preview");
+        FACELOGIN_INFO(L"Camera settings changed — restarting preview");
         RestartPreview();
     }
 

@@ -36,6 +36,7 @@ std::vector<uint8_t> MakeConfigPayload(int32_t rotation,
     writer.WriteI32(timeout);
     writer.WriteWString(L"camera-path");
     writer.WriteI32(unlockFrames);
+    writer.WriteU32(1);
     return writer.Data();
 }
 
@@ -47,6 +48,7 @@ void TestConfigRoundTrip() {
     input.authTimeoutSeconds = 23;
     input.cameraDevice = L"\\\\?\\usb#test-camera";
     input.unlockFrames = 2;
+    input.exposureControl = false;
 
     WorkerConfig output;
     const auto encoded = EncodeConfig(input);
@@ -55,7 +57,7 @@ void TestConfigRoundTrip() {
           std::fabs(output.antiSpoofThreshold - input.antiSpoofThreshold) < 0.0001f &&
           output.authTimeoutSeconds == input.authTimeoutSeconds &&
           output.cameraDevice == input.cameraDevice &&
-          output.unlockFrames == input.unlockFrames,
+          output.unlockFrames == input.unlockFrames && !output.exposureControl,
           "worker configuration round trip preserves every field");
 
     Check(!DecodeConfig(MakeConfigPayload(45, 0.281f, 15), output),
@@ -82,6 +84,9 @@ void TestConfigRoundTrip() {
 
     auto truncated = encoded;
     truncated.pop_back();
+    auto invalidControl = encoded;
+    invalidControl[invalidControl.size() - 4] = 2;
+    Check(!DecodeConfig(invalidControl, output), "invalid exposure flag is rejected");
     Check(!DecodeConfig(truncated, output), "truncated configuration is rejected");
     auto trailing = encoded;
     trailing.push_back(0);

@@ -22,6 +22,9 @@ func TestEnsureConfigDefaultsUsesProductionAuthenticationDefaults(t *testing.T) 
 		t.Fatalf("generated config is invalid JSON: %v", err)
 	}
 
+	if got := cfg["exposure_control"]; got != true {
+		t.Fatalf("fresh-install exposure_control = %v, want true", got)
+	}
 	if got := cfg["match_threshold"]; got != defaultMatchThreshold {
 		t.Fatalf("fresh-install match_threshold = %v, want %.2f", got, defaultMatchThreshold)
 	}

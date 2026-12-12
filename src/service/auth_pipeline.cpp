@@ -135,7 +135,7 @@ AuthPipelineResult AuthPipeline::Run() {
         // LoadConfig, and "need N" appears in the failure line.
 
         AuthLoopState state{std::chrono::steady_clock::now()};
-        state.sensorKnobsWired = !prepared.usingAutoExposure &&
+        state.sensorKnobsWired = m_config.exposureControl && !prepared.usingAutoExposure &&
             (static_cast<bool>(sensorKnobs.exposureSet) ||
              static_cast<bool>(sensorKnobs.gainSet));
         AuthFrameStream frames(m_detector, m_config.cameraRotation, grabFrame, [&] {

@@ -107,6 +107,36 @@ AuthPipelineResult Run(int unlockFrames,
     return AuthPipeline(detector, recognizer, pad, config, std::move(callbacks)).Run();
 }
 
+void TestExposureOptOut() {
+    unsigned int bindings = 0, sensorCalls = 0;
+    unsigned long long sequence = 0;
+    g_padScore = 1.0f;
+    const auto result = Run(3,
+        [&](const std::vector<float>&, unsigned int, float, float, float) {
+            ++bindings;
+            return BindingDecision{BindingDecisionKind::Accept, {}};
+        }, [] { return false; }, [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS,
+        [] { return false; }, [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig& config) {
+            config.exposureControl = false;
+            auto& knobs = callbacks.sensorKnobs;
+            knobs.exposureGet = knobs.gainGet = [&](long&) { ++sensorCalls; return false; };
+            knobs.exposureSet = knobs.exposureSetAuto = knobs.gainSet =
+                [&](long) { ++sensorCalls; return false; };
+            knobs.exposureIsManual = [&](bool&) { ++sensorCalls; return false; };
+            knobs.exposureRange = knobs.gainRange =
+                [&](long&, long&, long&) { ++sensorCalls; return false; };
+            callbacks.grabFrame = [&](FrameImage& frame, unsigned long long& seq) {
+                frame = FrameImage(160, 160);
+                for (size_t i = 0; i < frame.size(); ++i) frame[i] = RgbPixel(35, 35, 35);
+                seq = ++sequence;
+                return true;
+            };
+        });
+    Check(sensorCalls == 0, "disabled exposure control leaves the sensor alone in a dark scene");
+    Check(result.outcome == AuthOutcome::Succeeded && bindings == 3,
+          "exposure opt-out keeps normal identity checks");
+}
+
 void TestPersistentMissAfterPartialEvidence(int unlockFrames, unsigned int accepted) {
     g_padScore = 1.0f;
     unsigned int accepts = 0, retries = 0;
@@ -856,10 +886,13 @@ int main(int argc, char** argv) {
         TestWarmupSeeds();
         return g_failures == 0 ? 0 : 1;
     }
+    TestExposureOptOut();
     TestBrightFallbackFinishesBeforeBinding();
     TestTuneRecoveries();
     TestWarmupSeeds();
     TestNoFaceDarkRecovery();
+    TestReconnectWithIneffectiveGain(false);
+    TestReconnectWithIneffectiveGain(true);
     if (argc == 2 && std::strcmp(argv[1], "--dark-recovery") == 0)
         return g_failures == 0 ? 0 : 1;
     TestNoFaceDarkRecovery(false, true, ipc::AUTH_TIMEOUT_SECONDS, false, true);

@@ -37,6 +37,8 @@ AUTH_REQUEST → worker 打开相机并认证 → 父进程匹配 SID、构造�
 
 ## 认证流水线
 
+`config.json` 的 `exposure_control` 默认开启，旧配置缺失该字段时也开启。父服务将开关随 `WorkerConfig` 传给认证 worker。关闭时跳过传感器参数查询、曝光和增益调节、自动曝光模式切换以及 `camera_tune.state` 的读写。仍等待画面稳定并执行断流检测、身份绑定和活体检查，认证总时限不变。下文的传感器调节策略仅在开启时生效。
+
 `AuthPipelineResult` 与父端的 `AuthWorkerResult` 使用同一个内部 `AuthOutcome` 终态：失败、成功、取消、超时；默认失败，单次结果只能表示一个终态。worker 和父服务分别映射到已有 IPC 消息或取消处理，枚举不写入管道，线格式保持现有契约。
 
 `AuthPipeline` 是 worker 的认证实现，也由确定性推理替身测试直接执行。主要约束如下：

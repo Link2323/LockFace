@@ -191,7 +191,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;line-height:i
 .faces-body > p.dim,.logs-toolbar > h2{padding-left:8px}
 .pwd-body .field{margin-bottom:10px}
 .field{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
-.field label{font-size:13px;font-weight:500;color:var(--label)}
+.field label,.field .field-title{font-size:13px;font-weight:500;color:var(--label)}
 .field input{
   border:1px solid var(--border);padding:8px 12px;border-radius:8px;
   font-size:14px;outline:none;background:var(--field);color:var(--text);
@@ -311,23 +311,20 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;line-height:i
 .set-val{font-size:14px;font-weight:600;color:var(--strong);font-variant-numeric:tabular-nums}
 .label-row{display:flex;align-items:baseline;gap:10px;font-size:14px}
 .label-row label{margin:0}
-.hint{font-size:13px;color:var(--subtle);font-weight:400}
 .label-row .set-val{margin-left:auto}
 .slider-ends{display:flex;justify-content:space-between;font-size:12px;color:var(--subtle);
   margin-top:-2px;user-select:none;-webkit-user-select:none}
-/* Three-gear tier selector: a segmented track with a sliding dark pill.
-   Discrete gears read better here than a progress-style slider fill, and the
-   pill snaps exactly under the active label — no half-thumb end offset like a
-   native range has. Same monochrome language as .switch-track. */
+/* Exposure mode and unlock tier share the same segmented selector. */
 .seg{position:relative;display:flex;background:var(--soft);border:1px solid var(--border);
   border-radius:8px;padding:3px;user-select:none;-webkit-user-select:none}
-.seg input{position:absolute;opacity:0;width:0;height:0}
+.seg input{position:absolute;opacity:0;width:0;height:0;padding:0;border:0}
+.seg-pair{--segments:2}
 .seg label{flex:1;position:relative;z-index:1;text-align:center;font-size:13px;
   padding:5px 0;color:var(--muted);cursor:pointer;transition:color .15s}
 .seg input:checked + label{color:var(--surface);font-weight:600}
 .seg input:focus-visible + label{outline:2px solid var(--subtle);outline-offset:-2px}
 .seg .seg-thumb{position:absolute;top:3px;bottom:3px;left:3px;
-  width:calc((100% - 6px) / 3);background:var(--strong);border-radius:6px;
+  width:calc((100% - 6px) / var(--segments,3));background:var(--strong);border-radius:6px;
   transition:transform .18s ease}
 .seg input:nth-of-type(1):checked ~ .seg-thumb{transform:translateX(0)}
 .seg input:nth-of-type(2):checked ~ .seg-thumb{transform:translateX(100%)}
