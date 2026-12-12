@@ -1,4 +1,5 @@
 #include "pipe_client.h"
+#include "../common/service_identity.h"
 #include "../common/logger.h"
 #include "../common/ipc_protocol.h"
 #include <cwchar>
@@ -98,10 +99,15 @@ bool PipeClient::Connect(DWORD timeoutMs, const wchar_t* pipeName, HANDLE hCance
             0,                          // No sharing
             nullptr,                    // Default security
             OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
+            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
             nullptr);
 
         if (m_hPipe != INVALID_HANDLE_VALUE) {
+            if (!_wcsicmp(name, ipc::PIPE_NAME) && !IsSystemServicePipe(m_hPipe)) {
+                FACELOGIN_ERROR(L"Unverified LockFace service pipe");
+                Disconnect();
+                return false;
+            }
             DWORD mode = PIPE_READMODE_MESSAGE;
             if (!SetNamedPipeHandleState(m_hPipe, &mode, nullptr, nullptr)) {
                 FACELOGIN_WARN(L"SetNamedPipeHandleState failed: %lu", GetLastError());

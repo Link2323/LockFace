@@ -2,7 +2,7 @@
   "恢复安装前状态": "Restoring previous installation",
   "%s失败：%v。恢复不完整：%v。请保留 %s 并重试安装。": "%s failed: %v. Recovery incomplete: %v. Keep %s and retry setup.",
   "%s失败：%v。已撤销本次部署。": "%s failed: %v. Deployment rolled back.",
-  "请选择有效的安装目录。": "Choose a valid installation directory.",
+  "请选择系统目录以外的空文件夹或已有安装目录，文件夹名须包含 LockFace。": "Choose an empty folder or an existing installation outside system directories. The folder name must contain LockFace.",
   "无法读取安装前状态：%v": "Unable to read previous installation state: %v",
   "清理临时文件": "Cleaning up temporary files",
   "停止已有服务": "Stopping the existing service",

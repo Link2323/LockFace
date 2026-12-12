@@ -6,6 +6,7 @@
 
 - 文件位置：`<DataPath>\data\users.dat`
 - 默认生产位置：`C:\Program Files\LockFace\data\users.dat`
+- 父服务将校验过的运行目录显式传给存储层。未指定目录时存储层缺省使用 `%ProgramData%\LockFace`，不再回退到旧产品名。正式服务仍按运行目录校验规则选址。
 - 模板与身份：父服务使用 SYSTEM 用户作用域 DPAPI 加密整库内层；主库、备份和新临时文件只含密文及最少 header。注册端仅通过服务操作数据库，不读取既有模板。
 - 密码：SYSTEM 服务使用用户作用域 DPAPI（不设置 `CRYPTPROTECT_LOCAL_MACHINE`）加密。普通用户仅拿到文件不能直接解密；不承诺抵抗 SYSTEM 或整盘离线攻击
 - `data\` 目录及其文件 DACL 不向普通用户授权：安装时由安装器 `SetDataDirectoryACL` 设置 SYSTEM+Administrators 权限；服务每次启动通过 `EnsureSecureDirectory` 创建/修复并复核整个数据子树（含 `%ProgramData%` 回退、主库、备份、临时文件及显式文件 ACE）。低权限所有者和重解析点直接拒绝；可信所有者的权限无法收紧也拒绝启动。开发构建目录例外见服务模块文档。DACL 与整库 DPAPI 共同保护账号、人脸特征和文件完整性；密码内层仍有独立的 SYSTEM 身份 DPAPI 保护；Users 对安装目录其余部分仍保持只读（DLL 加载所需）

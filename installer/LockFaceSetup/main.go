@@ -29,6 +29,7 @@ const REGVAL_INSTALL_PATH = "InstallPath"
 // (full installer launched with --uninstall; the slim uninstaller build is
 // always in uninstall mode via uninstallerBuild).
 var startupUninstall = false
+var generatingBindings bool
 
 func main() {
 	for _, arg := range os.Args[1:] {
@@ -38,7 +39,7 @@ func main() {
 	}
 
 	// Check administrator — if not elevated, relaunch as admin
-	if !internal.IsAdmin() {
+	if !generatingBindings && !internal.IsAdmin() {
 		err := internal.Elevate()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Elevation failed: %v\n", err)

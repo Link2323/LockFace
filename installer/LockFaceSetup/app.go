@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"LockFaceSetup/internal"
 
@@ -89,6 +90,9 @@ func (a *App) PickDirectory() string {
 	if err != nil {
 		return ""
 	}
+	if dir != "" && !strings.Contains(strings.ToLower(filepath.Base(dir)), "lockface") {
+		dir = filepath.Join(dir, "LockFace")
+	}
 	return dir
 }
 
@@ -147,17 +151,6 @@ func (a *App) Uninstall() map[string]interface{} {
 	}
 	a.emit(30, internal.UIText("停止并删除认证服务"), "done", "")
 
-	// Step 1.5: Close programs whose files are about to be deleted, so
-	// removal finishes now instead of deferring to the reboot queue. Best
-	// effort only — the reboot-pending path below already covers survivors.
-	a.emit(30, internal.UIText("关闭运行中的程序"), "running", "")
-	for _, image := range []string{"LockFaceService.exe", "LockFaceConsole.exe"} {
-		internal.KillProcessesByName(image)
-	}
-	a.emit(30, internal.UIText("关闭运行中的程序"), "done", "")
-
-	// Step 2: Unregister COM DLL
-	a.emit(30, internal.UIText("注销登录组件"), "running", "")
 	installDir := internal.ReadRegString(REGVAL_INSTALL_PATH, "")
 	if installDir == "" {
 		// A previous uninstall may have removed the registry key while a
@@ -168,6 +161,17 @@ func (a *App) Uninstall() map[string]interface{} {
 			installDir = defaultDir
 		}
 	}
+	// Step 1.5: Close programs whose files are about to be deleted, so
+	// removal finishes now instead of deferring to the reboot queue. Best
+	// effort only — the reboot-pending path below already covers survivors.
+	a.emit(30, internal.UIText("关闭运行中的程序"), "running", "")
+	for _, image := range []string{"LockFaceService.exe", "LockFaceConsole.exe"} {
+		internal.StopInstalledProcesses(installDir, image)
+	}
+	a.emit(30, internal.UIText("关闭运行中的程序"), "done", "")
+
+	// Step 2: Unregister COM DLL
+	a.emit(30, internal.UIText("注销登录组件"), "running", "")
 	if installDir != "" {
 		dllPath := filepath.Join(installDir, "LockFaceCredentialProvider.dll")
 		if err = internal.UnregisterCOMDLL(dllPath); err != nil {

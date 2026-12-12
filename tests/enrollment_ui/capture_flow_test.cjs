@@ -108,7 +108,7 @@ function page(overrides) {
     GetConfigSaveStatus: () => 'saved'
   }, overrides.host);
   const context = vm.createContext({
-    ...timers, window: { ...timers, chrome: { webview: { hostObjects: { sync: { host } } } } },
+    ...timers, window: { ...timers, getSelection: () => null, chrome: { webview: { hostObjects: { sync: { host } } } } },
     document: { getElementById: element, documentElement: element('html'),
                 querySelectorAll: () => [], addEventListener() {} },
     // preview.js delivers frames to the canvas by assigning img.src and
@@ -1639,3 +1639,19 @@ for (const action of ['withdraw', 'navigate']) {
     assert.equal(p.app.captureCtl.isActive(), false);
   });
 }
+
+test('log fields and host errors are rendered as text', () => {
+  const marker = '<tag>';
+  const p = page({ host: {
+    GetLearningStatus: () => JSON.stringify({ interval: marker,
+      faces: [{ last: marker }], recent: [{ ok: true, t: marker }, { t: marker, reason: 'distance' }] }),
+    GetServiceLogLines: () => { throw new Error(marker); }
+  } });
+  for (const [source, count] of [['learning', 4], ['service', 1]]) {
+    p.element('log-source').value = source;
+    p.app.logs.refresh();
+    const html = p.element('log-viewer').innerHTML;
+    assert.doesNotMatch(html, /<tag>/);
+    assert.equal(html.split('&lt;tag&gt;').length - 1, count, html);
+  }
+});

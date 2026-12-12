@@ -49,7 +49,11 @@ __pycache__/
 .claude/
 
 # Wails
-installer/LockFaceSetup/build/
+!installer/LockFaceSetup/build/
+installer/LockFaceSetup/build/*
+!installer/LockFaceSetup/build/windows/
+installer/LockFaceSetup/build/windows/*
+!installer/LockFaceSetup/build/windows/wails.exe.manifest
 installer/LockFaceSetup/frontend/node_modules/
 installer/LockFaceSetup/frontend/dist/
 # Canonical legal sources live at the root, docs/legal/, and docs/model-licenses.md.

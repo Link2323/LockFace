@@ -116,6 +116,8 @@ SFace 自 2026-10-04 起使用清理 initializer graph inputs 的规范化 FP32 
 
 ### 资源白名单
 
+完整安装器与 slim 卸载器使用仓库中的 `installer/LockFaceSetup/build/windows/wails.exe.manifest`，要求管理员运行。Wails 临时绑定生成程序使用 bindings 构建标签，生成绑定无需提权。打包脚本未执行 Authenticode 签名，发布者身份需在发布环节另行验证。
+
 载荷白名单的单一事实源是 [`installer/LockFaceSetup/internal/payload_manifest.txt`](../installer/LockFaceSetup/internal/payload_manifest.txt)：根目录的产品 EXE、五个 vcpkg 运行时 DLL、三个 app-local CRT DLL（`msvcp140/vcruntime140/vcruntime140_1`，满足服务/Console 的 `/MD` 动态 CRT，目标机无需安装 VC++ 运行库）、六份法律文件与 `models/` 下的正式 ONNX 模型各占一行。`scripts/build_installer.ps1` 按它暂存与清理 `resources/`；Go 安装器将其嵌入为静态卸载清单（slim 卸载器同样嵌入该 manifest）；`payload_zip_test.go` 校验 `payload.zip` 内容与它逐项一致，`payload_manifest_test.go` 钉住它与 `requiredModels` 的模型集合一致。
 
 新增载荷文件只需在 manifest 加一行。新增模型还需在 `internal/extract.go` 的 `requiredModels` 补大小与 SHA-256（安装期安全校验需要哈希，故为独立清单，测试保证两表不漂移）。离线工具、旧 DLL、临时文件和其他残留都不得打包。

@@ -127,6 +127,10 @@ void RequestDispatcher::Dispatch() {
     }
     else if (request == ipc::MSG_AUTH_REQUEST) {
         FACELOGIN_INFO(L"Received request: AUTH_REQUEST");
+        if (!m_pipeServer.CanRequestAuthentication()) {
+            FACELOGIN_WARN(L"Rejected unauthorized authentication request");
+            return;
+        }
         m_auth.ProcessAuthRequest();
     }
     else {

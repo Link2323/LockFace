@@ -64,11 +64,22 @@ func Elevate() error {
 		return err
 	}
 
+	// Only forward the supported mode, never the raw command line.
+	var params *uint16
+	for _, arg := range os.Args[1:] {
+		if arg == "--uninstall" {
+			params, err = syscall.UTF16PtrFromString(arg)
+			if err != nil {
+				return err
+			}
+			break
+		}
+	}
 	ret, _, _ := procShellExecW.Call(
 		0,
 		uintptr(unsafe.Pointer(verb)),
 		uintptr(unsafe.Pointer(file)),
-		0,
+		uintptr(unsafe.Pointer(params)),
 		uintptr(unsafe.Pointer(cwd)),
 		1,
 	)

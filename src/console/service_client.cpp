@@ -1,3 +1,4 @@
+#include "../common/service_identity.h"
 #include "service_client.h"
 #include "../common/ipc_protocol.h"
 #include "../common/logger.h"
@@ -124,35 +125,16 @@ static RequestAckOutcome RequestAckRoundTrip(HANDLE hPipe,
     return outcome;
 }
 
-// A password must never be sent to an unverified pipe-name squatter.
-// Match both the SCM service PID and its SYSTEM token before writing anything.
-static bool IsSystemServicePipe(HANDLE pipe) {
-    ULONG pid = 0;
-    if (!GetNamedPipeServerProcessId(pipe, &pid)) return false;
-    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-    if (!scm) return false;
-    SC_HANDLE service = OpenServiceW(scm, L"LockFaceService", SERVICE_QUERY_STATUS);
-    SERVICE_STATUS_PROCESS status{};
-    DWORD bytes = 0;
-    const bool matches = service && QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
-        reinterpret_cast<BYTE*>(&status), sizeof(status), &bytes) &&
-        status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId == pid;
-    if (service) CloseServiceHandle(service);
-    CloseServiceHandle(scm);
-    if (!matches) return false;
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!process) return false;
-    HANDLE token = nullptr;
-    bool system = false;
-    if (OpenProcessToken(process, TOKEN_QUERY, &token)) {
-        BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]{};
-        DWORD size = 0;
-        system = GetTokenInformation(token, TokenUser, user, sizeof(user), &size) &&
-            IsWellKnownSid(reinterpret_cast<TOKEN_USER*>(user)->User.Sid, WinLocalSystemSid);
-        CloseHandle(token);
+static HANDLE OpenControlPipe(const std::wstring& name) {
+    HANDLE pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+        OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    if (pipe != INVALID_HANDLE_VALUE && !_wcsicmp(name.c_str(), ipc::PIPE_NAME) &&
+        !IsSystemServicePipe(pipe)) {
+        CloseHandle(pipe);
+        SetLastError(ERROR_ACCESS_DENIED);
+        return INVALID_HANDLE_VALUE;
     }
-    CloseHandle(process);
-    return system;
+    return pipe;
 }
 
 // The service owns one instance and closes/recreates it after CONTROL_ACK.
@@ -294,8 +276,7 @@ bool EnrollmentServiceClient::ReloadDatabase() const {
 
     DWORD lastError = ERROR_SUCCESS;
     for (DWORD attempt = 1; attempt <= kAttempts; ++attempt) {
-        HANDLE hPipe = CreateFileW(m_pipeName.c_str(), GENERIC_READ | GENERIC_WRITE,
-                                   0, nullptr, OPEN_EXISTING, 0, nullptr);
+        HANDLE hPipe = OpenControlPipe(m_pipeName);
         if (hPipe == INVALID_HANDLE_VALUE) {
             lastError = GetLastError();
             if (lastError == ERROR_PIPE_BUSY) {
@@ -339,8 +320,7 @@ bool EnrollmentServiceClient::ReloadDatabase() const {
 // takes the public pipe for one short request/response round trip. The view
 // throttles to one query per 10s for the same reason.
 std::string EnrollmentServiceClient::QueryLearningStatus() const {
-    HANDLE hPipe = CreateFileW(m_pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
-                               nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE hPipe = OpenControlPipe(m_pipeName);
     if (hPipe == INVALID_HANDLE_VALUE) {
         return "{\"error\":\"Service not running\"}";
     }
@@ -357,8 +337,7 @@ std::string EnrollmentServiceClient::QueryLearningStatus() const {
 }
 
 bool EnrollmentServiceClient::ReloadConfig() const {
-    HANDLE hPipe = CreateFileW(m_pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                               OPEN_EXISTING, 0, nullptr);
+    HANDLE hPipe = OpenControlPipe(m_pipeName);
     if (hPipe == INVALID_HANDLE_VALUE) {
         FACELOGIN_ERROR(L"Configuration saved but service is unavailable for reload: %lu",
                         GetLastError());

@@ -50,13 +50,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     if (EnsureAdmin()) return 0;
 
-    // Single instance: a second console would fight over the camera and show
-    // its own device picker. The mutex dies with the process, so a crash can
-    // never leave a stale lock behind. If mutex creation itself fails, run
-    // unprotected rather than blocking the app.
-    HANDLE instanceMutex = CreateMutexW(nullptr, TRUE,
-                                        L"Local\\LockFaceConsoleInstance");
-    if (instanceMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+    // A private namespace keeps unelevated processes from reserving the name.
+    // Both handles intentionally live until the process exits.
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return 1;
+    const auto boundaryName = L"LockFaceConsole" + std::to_wstring(session);
+    HANDLE boundary = CreateBoundaryDescriptorW(boundaryName.c_str(), 0);
+    BYTE admins[SECURITY_MAX_SID_SIZE]{};
+    DWORD size = sizeof(admins);
+    if (!boundary || !CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admins, &size) ||
+        !AddSIDToBoundaryDescriptor(&boundary, admins)) return 1;
+    HANDLE space = CreatePrivateNamespaceW(nullptr, boundary, L"LockFaceConsole");
+    if (!space && GetLastError() == ERROR_ALREADY_EXISTS)
+        space = OpenPrivateNamespaceW(boundary, L"LockFaceConsole");
+    DeleteBoundaryDescriptor(boundary);
+    if (!space) return 1;
+    HANDLE instanceMutex = CreateMutexW(nullptr, FALSE, L"LockFaceConsole\\Instance");
+    if (!instanceMutex) return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
         MessageBoxW(nullptr, facelogin::ui::Text(L"LockFace 控制台已在运行。"),
                     L"LockFace Console", MB_OK | MB_ICONWARNING | MB_TOPMOST);
         CloseHandle(instanceMutex);

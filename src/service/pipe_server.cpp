@@ -121,7 +121,7 @@ bool PipeServer::CreateSecurityDescriptor(PipeSecurity& out) {
     // Create a security descriptor that grants access to:
     // - SYSTEM (full control)
     // - BUILTIN\Administrators (full control)
-    // - Current interactive user (full control)
+    // - Server process account (read/write for local development)
     // Deny: Network, Anonymous, Everyone else
 
     EXPLICIT_ACCESSW ea[3] = {};
@@ -218,6 +218,7 @@ bool PipeServer::CreatePipeInstance(DWORD timeoutMs, const wchar_t* pipeName) {
 
     const wchar_t* name = pipeName ? pipeName : ipc::PIPE_NAME;
 
+    m_publicEndpoint = !_wcsicmp(name, ipc::PIPE_NAME);
     PipeSecurity sec;
     if (!CreateSecurityDescriptor(sec)) return false;
 
@@ -231,7 +232,7 @@ bool PipeServer::CreatePipeInstance(DWORD timeoutMs, const wchar_t* pipeName) {
     // driven by m_hShutdownEvent + CancelIoEx rather than PIPE_NOWAIT polling.
     m_hPipe = CreateNamedPipeW(
         name,
-        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT |
             PIPE_REJECT_REMOTE_CLIENTS,
         1,                                          // Max 1 instance
@@ -260,7 +261,11 @@ bool PipeServer::CreatePipeInstance(DWORD timeoutMs, const wchar_t* pipeName) {
 
 bool PipeServer::WaitForClient(DWORD timeoutMs, const wchar_t* pipeName) {
     if (m_shutdownRequested.load() || !m_hShutdownEvent) return false;
-    if (!CreatePipeInstance(timeoutMs, pipeName)) return false;
+    if (!CreatePipeInstance(timeoutMs, pipeName)) {
+        // An occupied public name must not turn the accept loop into a busy spin.
+        WaitForSingleObject(m_hShutdownEvent, timeoutMs < 250 ? timeoutMs : 250);
+        return false;
+    }
 
     HANDLE connectEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!connectEvent) {

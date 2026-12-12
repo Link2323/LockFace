@@ -13,9 +13,8 @@ REM      can't run if the DLL is already gone, and reg delete covers that)
 REM   4. Deletes the credential provider DLL from System32
 REM   5. Cleans up runtime registry keys under HKLM\SOFTWARE\LockFace
 REM
-REM Every step is ALSO appended to %TEMP%\LockFace_unregister.log, so if the
-REM window flashes closed again you can read the log to see exactly how far the
-REM script got before dying.
+REM Keep output on the console. Never redirect elevated writes to a
+REM predictable file under the caller's temporary directory.
 REM
 REM This is a dev-cleanup script only -- it does NOT touch the formal
 REM installer (LockFaceSetup.exe). Use the installer for new deployments.
@@ -23,9 +22,6 @@ REM
 REM (NOTE: keep this file pure-ASCII -- cmd.exe on a GBK codepage chokes on
 REM  multi-byte UTF-8 chars like em-dash and the whole script silently mis-parses.)
 REM ============================================================================
-
-set "LOG=%TEMP%\LockFace_unregister.log"
-> "%LOG%" echo LockFace unregister started: %DATE% %TIME%
 
 REM ---- Admin self-check ----
 net session >nul 2>&1
@@ -133,7 +129,6 @@ if !errorlevel! equ 0 (
 )
 
 echo.
-echo  Log written to: %LOG%
 echo ============================================
 echo  Done. The "LockFace" tile will no longer
 echo  appear on the lock screen.
@@ -144,5 +139,4 @@ exit /b 0
 
 :note
 echo %~1
-echo %~1>> "%LOG%"
 exit /b 0

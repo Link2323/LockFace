@@ -141,12 +141,12 @@ inline std::wstring NormalizeFaceLabel(const std::wstring& label, uint32_t id) {
 std::wstring CredentialStore::GetDataDir() const {
     if (!m_dataDir.empty()) return m_dataDir;
 
-    // Default: %PROGRAMDATA%\FaceLogin
+    // Default: %PROGRAMDATA%\LockFace
     wchar_t programData[MAX_PATH];
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, programData))) {
-        return std::wstring(programData) + L"\\FaceLogin";
+        return std::wstring(programData) + L"\\LockFace";
     }
-    return L"C:\\ProgramData\\FaceLogin";
+    return L"C:\\ProgramData\\LockFace";
 }
 
 bool CredentialStore::LoadDatabase() {

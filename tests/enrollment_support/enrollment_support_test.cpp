@@ -1,3 +1,5 @@
+#include "../../src/common/service_identity.h"
+#include "../../src/console/embedded_navigation.h"
 #include "log_viewer.h"
 #include "../../src/service/enrollment_manager.h"
 
@@ -415,6 +417,13 @@ void TestServiceDispatch(const std::wstring& directory) {
 }
 
 void TestPipeClientAuthorization() {
+    const auto occupied = L"\\\\.\\pipe\\LockFace.Occupied." + std::to_wstring(GetCurrentProcessId());
+    HANDLE first = CreateNamedPipeW(occupied.c_str(), PIPE_ACCESS_DUPLEX,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE, 2, 4096, 4096, 0, nullptr);
+    facelogin::PipeServer second;
+    Check(first != INVALID_HANDLE_VALUE && !second.CreatePipeInstance(100, occupied.c_str()),
+          "server refuses an occupied pipe name even when another instance would fit");
+    if (first != INVALID_HANDLE_VALUE) CloseHandle(first);
     BYTE adminSid[SECURITY_MAX_SID_SIZE]{};
     DWORD sidSize = sizeof(adminSid);
     BOOL elevated = FALSE;
@@ -424,7 +433,7 @@ void TestPipeClientAuthorization() {
         const std::wstring name = L"\\\\.\\pipe\\LockFace.AuthorizationTest." +
             std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(level);
         facelogin::PipeServer pipeServer;
-        bool exchange = false, privileged = false, restored = false;
+        bool exchange = false, privileged = false, restored = false, systemClient = false;
         std::wstring clientSid;
         std::thread server([&] {
             std::wstring request;
@@ -432,6 +441,7 @@ void TestPipeClientAuthorization() {
                 !pipeServer.ReadMessage(request, 5000)) return;
             exchange = request == L"AUTHORIZATION_TEST";
             privileged = pipeServer.IsClientPrivileged();
+            systemClient = pipeServer.IsSystemClient();
             pipeServer.GetClientSid(clientSid);
             HANDLE token = nullptr;
             const BOOL opened = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token);
@@ -448,6 +458,7 @@ void TestPipeClientAuthorization() {
             Sleep(5);
         } while (GetTickCount64() < deadline);
         if (client != INVALID_HANDLE_VALUE) {
+            Check(!facelogin::IsSystemServicePipe(client), "isolated server is not the SCM service");
             const wchar_t request[] = L"AUTHORIZATION_TEST";
             DWORD written = 0;
             WriteFile(client, request, sizeof(request), &written, nullptr);
@@ -462,6 +473,9 @@ void TestPipeClientAuthorization() {
         }
         if (level != SECURITY_ANONYMOUS) Check(clientSid == facelogin::session_identity::GetCurrentProcessUserSid(),
             "pipe owner SID comes from the client's token and not its message");
+        Check(systemClient == (level != SECURITY_ANONYMOUS &&
+              facelogin::session_identity::GetCurrentProcessUserSid() == L"S-1-5-18"),
+              "authentication requires the SYSTEM user, not administrator membership");
         Check(privileged == expected,
               "Identification/Impersonation accept enabled admins; anonymous and unelevated clients are denied");
     }
@@ -750,6 +764,14 @@ int main() {
     TestEnrollmentEndpointVerification();
     TestEnrollmentReconnectGap();
     TestPipeClientAuthorization();
+    using facelogin::EmbeddedNavigation;
+    constexpr auto uri = L"data:text/html;charset=utf-8;base64,PGgxPk9LPC9oMT4=";
+    EmbeddedNavigation page("<h1>OK</h1>");
+    Check(page.Allow(uri), "NavigateToString reports the embedded HTML as a UTF-8 data URI");
+    Check(!page.Allow(uri) && !page.Allow(L"about:blank"), "no repeat navigation");
+    Check(EmbeddedNavigation("test").Allow(L"about:blank"), "blank navigation compatibility");
+    Check(!EmbeddedNavigation("different").Allow(uri), "reject other data documents");
+    Check(!EmbeddedNavigation("test").Allow(L"https://example.invalid/"), "reject external pages");
     TestSessionIdentity();
     {
         std::wstring domain, sam;

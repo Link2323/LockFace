@@ -918,6 +918,8 @@ int BenchmarkTemplateUnseal() {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    Check(facelogin::CredentialStore{}.GetDataDir().ends_with(L"\\LockFace"),
+          "storage fallback uses the current product directory");
     // Synthetic cross-identity probe, never uses the installed database.
     // Write under SYSTEM, copy to a normal user's readable directory, then
     // run --reject-scope-probe as that user to verify the production identity boundary.

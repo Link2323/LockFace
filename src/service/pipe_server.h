@@ -12,7 +12,7 @@ namespace facelogin {
 // Uses OVERLAPPED connect/read/write operations. Each pending operation waits
 // on its completion event together with the service shutdown event, so data,
 // timeout and cancellation are immediate without polling.
-// Security: SYSTEM + Administrators + current interactive user can connect;
+// Security: SYSTEM + Administrators + server process account can connect;
 // PIPE_REJECT_REMOTE_CLIENTS rejects remote clients at the transport level.
 
 class PipeServer {
@@ -76,6 +76,14 @@ public:
     bool IsClientDisconnected() const;
     // Verify the connected client's effective token, never a client-supplied ID.
     bool IsClientPrivileged() const;
+    bool CanRequestAuthentication() const {
+        // Only isolated development pipes may exercise dispatch outside LogonUI.
+        return !m_publicEndpoint || IsSystemClient();
+    }
+    bool IsSystemClient() const {
+        std::wstring sid;
+        return GetClientSid(sid) && sid == L"S-1-5-18";
+    }
     bool GetClientSid(std::wstring& sid) const;
 
 private:
@@ -96,6 +104,7 @@ private:
 
     HANDLE m_hPipe = INVALID_HANDLE_VALUE;
     HANDLE m_hShutdownEvent = nullptr;
+    bool m_publicEndpoint = true;
     bool m_connected = false;
     std::atomic<bool> m_shutdownRequested{false};
 };

@@ -1,5 +1,6 @@
 #include "../common/ui_language.h"
 #include "WebviewHost.h"
+#include "embedded_navigation.h"
 #include "EnrollmentWizard.h"
 #include "privacy_withdrawal.h"
 #include "../common/logger.h"
@@ -146,15 +147,6 @@ static HRESULT OnControllerCreated(HWND hWnd, HRESULT hr, ICoreWebView2Controlle
     ctrl->put_IsVisible(FALSE);
     ctrl->get_CoreWebView2(&self->m_webview);
 
-    // Register host object
-    HostObject* host = new HostObject(self->m_wizard, hWnd);
-    VARIANT v; VariantInit(&v);
-    v.vt = VT_DISPATCH;
-    host->QueryInterface(IID_IDispatch, (void**)&v.pdispVal);
-    self->m_webview->AddHostObjectToScript(L"host", &v);
-    v.pdispVal->Release();
-    host->Release();
-
     // Settings
     bool supportsCustomFrame = false;
     ICoreWebView2Settings* settings = nullptr;
@@ -222,14 +214,53 @@ static HRESULT OnControllerCreated(HWND hWnd, HRESULT hr, ICoreWebView2Controlle
         if (supportsCustomFrame) self->EnableCustomFrame();
         htmlContent.replace(chromePos, chromePh.size(), self->m_customFrame ? "custom-frame" : "");
     }
-    self->m_webview->NavigateToString(facelogin::Utf8ToWstr(htmlContent).c_str());
+
+    auto navigation = Callback<ICoreWebView2NavigationStartingEventHandler>(
+        [page = facelogin::EmbeddedNavigation(htmlContent)](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) mutable {
+            LPWSTR uri = nullptr;
+            const HRESULT result = args->get_Uri(&uri);
+            const bool allow = page.Allow(SUCCEEDED(result) && uri ? uri : L"");
+            CoTaskMemFree(uri);
+            return allow ? S_OK : args->put_Cancel(TRUE);
+        });
+    auto frame = Callback<ICoreWebView2NavigationStartingEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) {
+            return args->put_Cancel(TRUE);
+        });
+    auto popup = Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) {
+            return args->put_Handled(TRUE);
+        });
+    EventRegistrationToken guard{};
+    if (!navigation || !frame || !popup ||
+        FAILED(self->m_webview->add_NavigationStarting(navigation.Get(), &guard)) ||
+        FAILED(self->m_webview->add_FrameNavigationStarting(frame.Get(), &guard)) ||
+        FAILED(self->m_webview->add_NewWindowRequested(popup.Get(), &guard))) {
+        FACELOGIN_ERROR(L"Cannot restrict WebView2 navigation");
+        PostMessageW(hWnd, WM_CLOSE, 0, 0);
+        return E_FAIL;
+    }
+
+    // Register host object
+    HostObject* host = new HostObject(self->m_wizard, hWnd);
+    VARIANT v; VariantInit(&v);
+    v.vt = VT_DISPATCH;
+    host->QueryInterface(IID_IDispatch, (void**)&v.pdispVal);
+    self->m_webview->AddHostObjectToScript(L"host", &v);
+    v.pdispVal->Release();
+    host->Release();
 
     auto navCb = Callback<ICoreWebView2NavigationCompletedEventHandler>(
         [hWnd](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) {
             return OnNavigationCompleted(hWnd);
         });
     EventRegistrationToken navToken;
-    self->m_webview->add_NavigationCompleted(navCb.Get(), &navToken);
+    if (!navCb || FAILED(self->m_webview->add_NavigationCompleted(navCb.Get(), &navToken)) ||
+        FAILED(self->m_webview->NavigateToString(facelogin::Utf8ToWstr(htmlContent).c_str()))) {
+        FACELOGIN_ERROR(L"Cannot load the embedded console page");
+        PostMessageW(hWnd, WM_CLOSE, 0, 0);
+        return E_FAIL;
+    }
 
     self->ResizeWebView(hWnd);
     return S_OK;

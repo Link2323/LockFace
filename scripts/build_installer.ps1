@@ -176,8 +176,7 @@ Step "2/5 stage binaries + slim uninstaller" {
     }
     Push-Location $inst
     try {
-        # wails writes progress (incl. a benign "Elevation failed" line from
-        # bindings generation, 2026-09-10) to stderr; under
+        # Wails writes progress to stderr; under
         # $ErrorActionPreference=Stop a raw 2>&1 turns the first stderr line
         # into a terminating NativeCommandError. Merge inside cmd instead so
         # PowerShell only sees stdout.

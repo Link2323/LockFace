@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -585,4 +586,47 @@ func RemoveProgramData() (removed, rebootRequired bool, err error) {
 		}
 	}
 	return removed, rebootRequired, nil
+}
+
+// Compare the staged and published binaries with the embedded payload.
+// This checks file integrity within a build, not the publisher's identity.
+func validatePayload(root string) error {
+	if err := ValidateInstalledModels(root); err != nil {
+		return err
+	}
+	for _, name := range PayloadManifestRootFiles() {
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".exe", ".dll":
+			if err := verifyBinary(root, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func verifyBinary(root, name string) error {
+	embedded, err := EmbeddedFS.Open("resources/" + name)
+	if err != nil {
+		return err
+	}
+	defer embedded.Close()
+	file, err := os.Open(filepath.Join(root, name))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err = io.Copy(hash, embedded); err != nil {
+		return err
+	}
+	expected := hash.Sum(nil)
+	hash.Reset()
+	if _, err = io.Copy(hash, file); err != nil {
+		return err
+	}
+	if !bytes.Equal(expected, hash.Sum(nil)) {
+		return fmt.Errorf("payload mismatch: %s", name)
+	}
+	return nil
 }

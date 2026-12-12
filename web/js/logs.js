@@ -5,7 +5,7 @@
 // views. Both are private to this module.
 function createLogsModule(deps) {
   var H = deps.host;
-  var escapeHtml = deps.escapeHtml;
+  function escapeHtml(value) { return deps.escapeHtml(String(value)); }
 
   var learningLastFetch = 0;
   var lastLogSource = '';
@@ -40,7 +40,7 @@ function createLogsModule(deps) {
         html = "<div class=\"log-info\">" + lfT("template_learning") + (st.enabled ? lfT("enabled") : lfT("disabled")) +
                lfT("distance_cap") + Number(st.gate_cap).toFixed(2) +
                ' · α=' + Number(st.alpha).toFixed(2) +
-               lfT("interval") + st.interval + lfT("s_refreshes_every_10_seconds") + "</div>";
+               lfT("interval") + escapeHtml(st.interval) + lfT("s_refreshes_every_10_seconds") + "</div>";
         html += "<div class=\"log-debug\">" + lfT("per_face_statistics") + "</div>";
         if (!st.faces || !st.faces.length) {
           html += "<div class=\"log-debug\">" + lfT("no_learning_records_yet_statistics_appear_after") + "</div>";
@@ -48,11 +48,11 @@ function createLogsModule(deps) {
           for (var i = 0; i < st.faces.length; i++) {
             var f = st.faces[i];
             var p20 = (f.era_p20 >= 0)
-              ? lfT("epoch_p20") + Number(f.era_p20).toFixed(3) + '（' + f.era_rounds + lfT("rounds_independent_per_slot")
-              : lfT("not_enough_epoch_samples") + f.era_rounds + lfT("5_rounds_using_account_pool_cap");
-            html += '<div class="log-info">' + escapeHtml(f.user || '?') + lfT("face") + f.face +
-                    '(' + escapeHtml(f.label || '?') + lfT("total") + f.total + lfT("today") + f.today +
-                    lfT("last_accepted") + (f.last || lfT("never")) + ' · ' + p20 + '</div>';
+              ? lfT("epoch_p20") + Number(f.era_p20).toFixed(3) + '（' + escapeHtml(f.era_rounds) + lfT("rounds_independent_per_slot")
+              : lfT("not_enough_epoch_samples") + escapeHtml(f.era_rounds) + lfT("5_rounds_using_account_pool_cap");
+            html += '<div class="log-info">' + escapeHtml(f.user || '?') + lfT("face") + escapeHtml(f.face) +
+                    '(' + escapeHtml(f.label || '?') + lfT("total") + escapeHtml(f.total) + lfT("today") + escapeHtml(f.today) +
+                    lfT("last_accepted") + escapeHtml(f.last || lfT("never")) + ' · ' + p20 + '</div>';
           }
         }
         html += "<div class=\"log-debug\">" + lfT("recent_events_newest_first_up_to_24") + "</div>";
@@ -63,7 +63,7 @@ function createLogsModule(deps) {
             var ev = st.recent[j];
             var who = escapeHtml(ev.user || '?') + '/' + escapeHtml(ev.label || '?');
             if (ev.ok) {
-              html += '<div class="log-info">' + ev.t + lfT("ok_updated_d") +
+              html += '<div class="log-info">' + escapeHtml(ev.t) + lfT("ok_updated_d") +
                       Number(ev.d).toFixed(3) + ' α=' + Number(ev.alpha).toFixed(3) +
                       '  ' + who + '</div>';
             } else {
@@ -71,7 +71,7 @@ function createLogsModule(deps) {
               var detail = (ev.reason === 'distance')
                 ? 'd=' + Number(ev.d).toFixed(3) + lfT("gate") + Number(ev.gate).toFixed(3)
                 : 'd=' + Number(ev.d).toFixed(3);
-              html += '<div class="log-warn">' + ev.t + lfT("skipped") + escapeHtml(reason) +
+              html += '<div class="log-warn">' + escapeHtml(ev.t) + lfT("skipped") + escapeHtml(reason) +
                       '  ' + detail + '  ' + who + '</div>';
             }
           }
@@ -128,7 +128,7 @@ function createLogsModule(deps) {
       viewer.innerHTML = html;
       if (atBottom) viewer.scrollTop = viewer.scrollHeight;
     } catch(e) {
-      document.getElementById('log-viewer').innerHTML = '<div class="log-error">Error loading logs: ' + e.message + '</div>';
+      document.getElementById('log-viewer').innerHTML = '<div class="log-error">Error loading logs: ' + escapeHtml(e.message) + '</div>';
     }
   }
 

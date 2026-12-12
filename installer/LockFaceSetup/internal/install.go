@@ -75,8 +75,8 @@ func Install(root, version string, emit progress) error {
 	installLock.Lock()
 	defer installLock.Unlock()
 	root = filepath.Clean(root)
-	if !filepath.IsAbs(root) || filepath.Dir(root) == root {
-		return errors.New(UIText("请选择有效的安装目录。"))
+	if !validInstallTarget(root) {
+		return errors.New(UIText("请选择系统目录以外的空文件夹或已有安装目录，文件夹名须包含 LockFace。"))
 	}
 	emit(0, UIText("校验安装资源"), "running", "")
 	if err := ValidateEmbeddedResources(); err != nil {
@@ -118,7 +118,7 @@ func Install(root, version string, emit progress) error {
 	if err = files.validate(); err != nil {
 		return fmt.Errorf(UIText("安装资源校验失败: %v"), err)
 	}
-	if err = ValidateInstalledModels(files.stage()); err != nil {
+	if err = validatePayload(files.stage()); err != nil {
 		return fmt.Errorf(UIText("模型文件校验失败: %v"), err)
 	}
 
@@ -129,14 +129,14 @@ func Install(root, version string, emit progress) error {
 		{percent: 40, name: UIText("停止已有服务"), apply: func() error { return stopForUpdate(prior.service) }},
 		{percent: 45, name: UIText("关闭运行中的程序"), apply: func() error {
 			for _, image := range []string{"LockFaceService.exe", "LockFaceConsole.exe"} {
-				if _, e := KillProcessesByName(image); e != nil {
+				if _, e := StopInstalledProcesses(root, image); e != nil {
 					emit(45, UIText("关闭运行中的程序"), "warn", e.Error())
 				}
 			}
 			return nil
 		}},
 		{percent: 50, name: UIText("复制文件"), apply: files.publish, undo: files.restore},
-		{percent: 55, name: UIText("校验已复制模型"), apply: func() error { return ValidateInstalledModels(root) }},
+		{percent: 55, name: UIText("校验已复制模型"), apply: func() error { return validatePayload(root) }},
 		{percent: 60, name: UIText("配置注册表路径"), apply: func() error {
 			if e := WriteRegString("InstallPath", root); e != nil {
 				return e

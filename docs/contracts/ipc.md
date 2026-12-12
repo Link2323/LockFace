@@ -36,9 +36,11 @@
 
 - 服务模式下有效主体为 SYSTEM + Administrators。
 - ACL 构造还会尝试加入当前进程用户；正式服务以 SYSTEM 运行。
-- 管道拒绝远程客户端。
+- 管道拒绝远程客户端。服务每次建管道均要求首实例，名称被占用时拒绝加入，等待至多 250 ms 后重试，服务停止事件可打断等待。
+- CP 和注册端对正式管道统一使用 identification 级别 SQOS，写请求前验证服务端 PID 匹配 SCM 中运行的 LockFaceService，且进程令牌用户为 SYSTEM。校验失败关闭连接。
+- 正式管道读取 AUTH_REQUEST 后先模拟客户端并读取令牌用户 SID，仅 SYSTEM（S-1-5-18）可以触发认证并接收凭据。仅有管理员组成员资格不足以发起认证。独立命名的开发测试管道可在普通测试进程中测试分发。
 - 明文密码只存在于注册加密请求、认证成功消息和短生命周期内存中；禁止记录消息全文，使用后必须清零。
-- 发送 `PROTECT_PASSWORD` 前，注册端检查管道服务端 PID 与 SCM 中运行的 `LockFaceService` 一致，并验证其进程令牌为 SYSTEM；使用 identification 级别 SQOS。服务端模拟客户端后，以 `OpenThreadToken(TOKEN_QUERY, OpenAsSelf=TRUE)` 获取客户端令牌，恢复自身身份，再对显式客户端令牌检查 SYSTEM/启用的 Administrators 成员资格；失败时拒绝请求，不回退到服务进程令牌。加密始终在恢复服务身份之后执行。
+- 处理 `PROTECT_PASSWORD` 时，服务端模拟客户端后，以 `OpenThreadToken(TOKEN_QUERY, OpenAsSelf=TRUE)` 获取客户端令牌，恢复自身身份，再对显式客户端令牌检查 SYSTEM/启用的 Administrators 成员资格；失败时拒绝请求，不回退到服务进程令牌。加密始终在恢复服务身份之后执行。
 
 ## 消息表
 

@@ -67,6 +67,8 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 
 原生宿主位于 [src/console/](../../src/console/)，页面源码位于 [web/](../../web/)。
 
+控制台在当前会话的管理员私有命名空间中创建单实例互斥体，创建失败即退出。WebView2 在注册宿主对象前设置导航限制，只允许首次 NavigateToString 导航（about:blank 或与替换版本号和窗口样式后的内嵌 HTML 逐字节一致的 UTF-8 Base64 数据页面），取消后续顶层导航、子框架导航及新窗口。日志和学习状态中的动态字段按文本转义。
+
 `LockFaceConsole.exe` 是管理员运行的 Win32 + WebView2 应用。`EnrollmentWizard` 负责预览、采样和录入流程，协调采样、配置与账户模块调用；`WebviewHost` 把后端通过 `IDispatch` 暴露给嵌入的 `index.html`。
 
 账户列表、补录角度和采集后的去向均通过 `BeginAccountQuery` 和 `PollAccountQuery` 异步读取。一次查询使用同一份账户元数据计算人脸列表、数量和账户转换状态。失败时显示读取错误并停止当前操作。切换页面或撤回同意会丢弃未完成的回调。首次后台查询在无撤回待办时一并检查历史机器 SID 和空 MSA UPN，必要时调用一次身份更新并使用服务确认的快照。窗口销毁前等待查询结束。
