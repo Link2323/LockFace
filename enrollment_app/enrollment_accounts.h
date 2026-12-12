@@ -3,7 +3,6 @@
 #include "enrollment_templates.h"
 #include "service_client.h"
 #include "session_identity.h"
-#include "../storage/credential_store.h"
 
 namespace facelogin {
 

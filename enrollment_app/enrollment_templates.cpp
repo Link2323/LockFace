@@ -2,7 +2,7 @@
 
 #include "../common/logger.h"
 #include "../common/embedding_math.h"
-#include "../storage/credential_store.h"
+#include "../common/recognizer_profile.h"
 
 #include <algorithm>
 #include <cmath>

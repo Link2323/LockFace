@@ -1,4 +1,8 @@
 #include "log_viewer.h"
+#include "../../face_service/enrollment_manager.h"
+
+template<class T> concept ContainsEmbedding = requires(T t) { t.embedding; };
+static_assert(!ContainsEmbedding<facelogin::enrollment::FaceMetadata>);
 #include "service_client.h"
 #include "../../face_service/pipe_server.h"
 #include "session_identity.h"
@@ -526,7 +530,7 @@ void TestMachineSidRepair(const fs::path& dataDir) {
     facelogin::enrollment::Request query;
     facelogin::enrollment::Snapshot metadata;
     Check(facelogin::enrollment::Execute(store, tokenSid, query, metadata) && metadata.found &&
-              metadata.sid == machineSid && metadata.faces.size() == 1 && metadata.faces[0].embedding.empty(),
+              metadata.sid == machineSid && metadata.faces.size() == 1 && metadata.faces[0].label == L"正面",
           "service returns only the caller's repairable metadata, never templates");
     facelogin::enrollment::Request repair;
     repair.operation = facelogin::enrollment::Operation::UpdateIdentity;
@@ -593,9 +597,9 @@ void TestServiceTemplateTransactions(const fs::path& root) {
     Check(en::EncodeRequest(save, message) && en::DecodeRequest(message, decoded), "template request codec round-trips");
     en::Snapshot snapshot;
     Check(en::Execute(store, sid, decoded, snapshot) && snapshot.found && snapshot.faces.size() == 3 &&
-          snapshot.faces[0].embedding.empty(), "service atomically saves templates and returns metadata only");
+          snapshot.faces[0].label == L"front", "service atomically saves templates and returns metadata only");
     Check(en::EncodeSnapshot(snapshot, message) && en::DecodeSnapshot(message, snapshot) &&
-          snapshot.faces[0].embedding.empty(), "snapshot codec cannot expose stored templates");
+          snapshot.faces[0].label == L"front", "snapshot codec cannot expose stored templates");
     auto credential = store.LoadCredentialForSid(sid);
     Check(credential && credential->password == L"synthetic-transaction-password", "service save preserves protected credential");
     if (credential) facelogin::SecureClearWString(credential->password);

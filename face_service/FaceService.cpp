@@ -14,7 +14,7 @@
 #include "../common/json_util.h"
 #include "../common/embedding_math.h"
 #include "../common/time_util.h"
-#include "../storage/enrollment_protocol.h"
+#include "enrollment_manager.h"
 #include <shlobj.h>
 #include <algorithm>
 #include <chrono>

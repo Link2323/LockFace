@@ -47,7 +47,7 @@ add_library(facelogin_enrollment_support STATIC
     privacy_withdrawal.cpp
 )
 target_link_libraries(facelogin_enrollment_support
-    PUBLIC facelogin_common facelogin_credential_store)
+    PUBLIC facelogin_common facelogin_enrollment_protocol)
 target_include_directories(facelogin_enrollment_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(LockFaceConsole
@@ -69,7 +69,6 @@ target_link_libraries(LockFaceConsole PRIVATE
     facelogin_enrollment_support
     facelogin_camera
     facelogin_inference
-    facelogin_credential_store
     comctl32
     advapi32
     ole32

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "credential_store.h"
+#include "../common/face_record.h"
 
 namespace facelogin::enrollment {
 
@@ -23,22 +23,24 @@ struct Request {
     std::wstring label;
 };
 
+struct FaceMetadata {
+    uint32_t id = 0;
+    std::wstring label;
+    ~FaceMetadata() { SecureClearWString(label); }
+};
+
 // Metadata only: no stored embedding or password blob may leave the service.
 struct Snapshot {
     bool found = false;
     std::wstring username, upn, sid;
-    std::vector<FaceRecord> faces;
+    std::vector<FaceMetadata> faces;
 };
+
+bool ValidFace(const FaceRecord& face);
 
 bool EncodeRequest(const Request& request, std::wstring& message);
 bool DecodeRequest(const std::wstring& message, Request& request);
 bool EncodeSnapshot(const Snapshot& snapshot, std::wstring& message);
 bool DecodeSnapshot(const std::wstring& message, Snapshot& snapshot);
-
-// Caller privilege and SYSTEM identity are checked by the pipe dispatch.
-// This operation additionally binds all queries and writes to the token SID.
-// A write is committed atomically; false must never be presented as completed.
-bool Execute(CredentialStore& store, const std::wstring& callerSid,
-             const Request& request, Snapshot& snapshot);
 
 } // namespace facelogin::enrollment

@@ -1,6 +1,7 @@
+add_library(facelogin_enrollment_protocol STATIC enrollment_protocol.cpp enrollment_protocol.h)
+target_link_libraries(facelogin_enrollment_protocol PUBLIC facelogin_common)
+
 add_library(facelogin_credential_store STATIC
-    enrollment_protocol.cpp
-    enrollment_protocol.h
     credential_store.cpp
     credential_store.h
 )

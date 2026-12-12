@@ -24,4 +24,11 @@ inline float NormalizeMatchThreshold(float value) {
     return value > kMaxMatchThreshold ? kMaxMatchThreshold : value;
 }
 
+// Only SFace embeddings belong to this build's metric space.
+// Trial range [0.70, 1.00], default 1.00; not a production FAR calibration.
+inline float EmbeddingThresholdForDim(float baseThreshold, size_t dim) {
+    if (dim != kRecognizerDimension) return 0.0f;
+    return NormalizeMatchThreshold(baseThreshold);
+}
+
 } // namespace facelogin

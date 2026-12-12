@@ -24,7 +24,7 @@ LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wai
 | `enrollment_app/` | WebView2 注册 GUI（不是 `console/`） |
 | `common/` | 服务、凭据提供器和注册程序共享库 |
 | `vision/` | 服务与注册程序共用的相机采集、推理、对齐和曝光控制 |
-| `storage/` | 服务与注册程序共用的凭据数据库读写与匹配 |
+| `storage/` | 服务端凭据数据库读写与匹配、独立的共享录入协议 |
 | `installer/LockFaceSetup/` | Go/Wails 安装器；`resources/` 是嵌入载荷镜像 |
 | `assets/`、`scripts/` | 图像与模型资源、模型和开发辅助脚本 |
 | `tools/` | 离线分析与标定工具 |

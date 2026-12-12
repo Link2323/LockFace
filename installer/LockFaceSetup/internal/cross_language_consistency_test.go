@@ -195,14 +195,14 @@ func TestInstallerConfigDefaultsMatchCPlusPlus(t *testing.T) {
 // instruction copy against kAngleTargets/kAngleLabels in
 // enrollment_capture.h, the ±10° yaw gate in preview.js against
 // kYawTolerance in enrollment_capture.cpp, and the 3-faces-per-account copy
-// in faces.js/capture_ui.js against kMaxFacesPerUser in credential_store.h.
+// in faces.js/capture_ui.js against kMaxFacesPerUser in face_record.h.
 // The JS side cannot include C++ headers, so the duplicated literals are
 // intentional — this test is what keeps them honest. If a regex no longer
 // matches, the JS copy was refactored: update the test, do not delete it.
 func TestEnrollmentUIConstantsMatchCpp(t *testing.T) {
 	captureH := repoRead(t, "enrollment_app", "enrollment_capture.h")
 	captureCpp := repoRead(t, "enrollment_app", "enrollment_capture.cpp")
-	storeH := repoRead(t, "storage", "credential_store.h")
+	storeH := repoRead(t, "common", "face_record.h")
 	captureUI := repoRead(t, "enrollment_app", "js", "capture_ui.js")
 	previewJS := repoRead(t, "enrollment_app", "js", "preview.js")
 	facesJS := repoRead(t, "enrollment_app", "js", "faces.js")

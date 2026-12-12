@@ -1,6 +1,7 @@
 add_executable(LockFaceService
     main.cpp
     FaceService.cpp
+    enrollment_manager.cpp
     auth_pipeline.cpp
     auth_frame_preparation.cpp
     auth_frame_stream.cpp
@@ -20,6 +21,7 @@ target_link_libraries(LockFaceService PRIVATE
     facelogin_camera
     facelogin_inference
     facelogin_credential_store
+    facelogin_enrollment_protocol
     advapi32
     ole32
 )
