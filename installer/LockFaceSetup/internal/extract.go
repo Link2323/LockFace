@@ -225,46 +225,32 @@ func ExtractAll(destDir string, progressFn func(step, total int, name string)) e
 	total := len(entries) + len(modelEntries)
 	step := 0
 
-	processEntry := func(name, srcPath, dstPath string) error {
-		step++
-		if progressFn != nil {
-			progressFn(step, total, name)
+	extractDir := func(files []fs.DirEntry, prefix, target string) error {
+		for _, entry := range files {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			dir := target
+			// Root .dat files historically belong in models/ too.
+			if filepath.Ext(name) == ".dat" {
+				dir = modelsDir
+			}
+			step++
+			if progressFn != nil {
+				progressFn(step, total, name)
+			}
+			if err := ExtractResource(prefix+name, filepath.Join(dir, name)); err != nil {
+				return fmt.Errorf("extract %s: %w", name, err)
+			}
 		}
-		return ExtractResource(srcPath, dstPath)
+		return nil
 	}
-
-	for _, entry := range entries {
-		// Skip directories (handled separately)
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		srcPath := "resources/" + name
-
-		// .dat files go to models/ subdirectory (historical convention)
-		var dstPath string
-		if filepath.Ext(name) == ".dat" {
-			dstPath = filepath.Join(modelsDir, name)
-		} else {
-			dstPath = filepath.Join(destDir, name)
-		}
-
-		if err := processEntry(name, srcPath, dstPath); err != nil {
-			return fmt.Errorf("extract %s: %w", name, err)
-		}
+	if err := extractDir(entries, "resources/", destDir); err != nil {
+		return err
 	}
-
-	// Extract model files from resources/models/ to dest/models/
-	for _, entry := range modelEntries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		srcPath := "resources/models/" + name
-		dstPath := filepath.Join(modelsDir, name)
-		if err := processEntry(name, srcPath, dstPath); err != nil {
-			return fmt.Errorf("extract %s: %w", name, err)
-		}
+	if err := extractDir(modelEntries, "resources/models/", modelsDir); err != nil {
+		return err
 	}
 	for _, name := range legacyModelFiles {
 		legacyPath := filepath.Join(modelsDir, name)
