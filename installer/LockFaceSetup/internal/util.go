@@ -40,16 +40,6 @@ func WriteRegString(valueName, value string) error {
 	return k.SetStringValue(valueName, value)
 }
 
-// DeleteRegValue deletes a value from HKLM\SOFTWARE\LockFace.
-func DeleteRegValue(valueName string) error {
-	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\LockFace`, registry.SET_VALUE)
-	if err != nil {
-		return nil // key already gone
-	}
-	defer k.Close()
-	return k.DeleteValue(valueName)
-}
-
 // deleteRegKeyTree recursively removes a registry key's subkeys and values.
 // RegDeleteKey cannot remove a key that still has subkeys, and runtime
 // components may create children below the LockFace key, so uninstall must
@@ -95,18 +85,9 @@ func deleteRegKeyTree(parent registry.Key, subpath string) error {
 	return registry.DeleteKey(parent, subpath)
 }
 
-// DeleteRegKey removes the entire HKLM\SOFTWARE\LockFace key tree, plus the
-// pre-rename SOFTWARE\FaceLogin tree as legacy residue. Use on uninstall: the
-// service writes runtime values (e.g. UserLoggedIn) that the installer never
-// created, and future versions may write subkeys as well.
+// DeleteRegKey removes runtime settings and their subkeys on uninstall.
 func DeleteRegKey() error {
-	for _, key := range []string{`SOFTWARE\LockFace`, `SOFTWARE\FaceLogin`} {
-		err := deleteRegKeyTree(registry.LOCAL_MACHINE, key)
-		if err != nil && err != registry.ErrNotExist {
-			return fmt.Errorf("delete registry key tree %s: %w", key, err)
-		}
-	}
-	return nil
+	return deleteRegKeyTree(registry.LOCAL_MACHINE, `SOFTWARE\LockFace`)
 }
 
 // Path helpers
@@ -177,18 +158,9 @@ func IsSafeInstallDir(path string) bool {
 	return false
 }
 
-// CopyFile copies a file from src to dst. Parent directories of dst must exist.
-func CopyFile(src, dst string) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", src, err)
-	}
-	return os.WriteFile(dst, data, 0644)
-}
-
 // RunCommand runs a console command and returns stdout+stderr combined.
 // The installer is a GUI-subsystem process, so every console tool it spawns
-// (icacls, taskkill, reg) would otherwise flash its own console window;
+// (icacls, reg) would otherwise flash its own console window;
 // CREATE_NO_WINDOW suppresses that window. All external command launches
 // must go through this helper — a bare exec.Command elsewhere will flash.
 func RunCommand(name string, args ...string) (string, error) {
@@ -199,18 +171,6 @@ func RunCommand(name string, args ...string) (string, error) {
 	}
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
-}
-
-// StartHiddenConsole launches a console command detached, without flashing a
-// window (same flags as RunCommand, but does not wait). Used for the
-// uninstaller self-delete handoff.
-func StartHiddenConsole(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: windows.CREATE_NO_WINDOW,
-	}
-	return cmd.Start()
 }
 
 // SelfDelete removes a running executable: Windows refuses to delete it

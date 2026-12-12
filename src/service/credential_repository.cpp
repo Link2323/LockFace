@@ -1,5 +1,6 @@
 #include "credential_repository.h"
 #include "../common/logger.h"
+#include "../common/dpapi_util.h"
 #include "../common/json_util.h"
 #include "../common/time_util.h"
 #include <sstream>
@@ -18,7 +19,7 @@ CredentialRepository::~CredentialRepository() {
 }
 
 bool CredentialRepository::Initialize(const AppConfig& config) {
-    bool ok = m_store.UpgradeLegacyPasswords();
+    bool ok = DpapiUtil::IsSystemContext() && m_store.ValidateStartupFiles();
     if (ok) {
         // A failed cleanup leaves the durable deny list in force.
         m_store.RetryPendingWithdrawals();

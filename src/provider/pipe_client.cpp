@@ -31,50 +31,8 @@ bool CancelableDelay(HANDLE hCancel, DWORD ms) {
 
 } // namespace
 
-PipeClient::PipeClient() {
-    m_hReadStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-}
-
 PipeClient::~PipeClient() {
     Disconnect();
-    if (m_hReadStop) {
-        CloseHandle(m_hReadStop);
-        m_hReadStop = nullptr;
-    }
-}
-
-void PipeClient::NotifyReadFailure() {
-    m_connected = false;
-    // The callback can destroy this client. Copy it before invoking it and
-    // do not access members afterwards, including at the call site.
-    auto onResponse = m_onResponse;
-    if (onResponse) onResponse(false, L"");
-}
-
-void PipeClient::NotifyReadTimeout() {
-    // Close the pipe before calling back; the callback may destroy this client.
-    auto onResponse = m_onResponse;
-    Disconnect();
-    if (onResponse) onResponse(true, ipc::MSG_AUTH_TIMEOUT);
-}
-
-void PipeClient::CleanupReadThread() {
-    if (m_hReadThread) {
-        // AUTH_SUCCESS can synchronously trigger CredentialsChanged ->
-        // UnAdvise -> PipeClient destruction on this very thread. Waiting for
-        // ourselves would add a two-second stall (or deadlock). The terminal
-        // callback is copied to thread-local storage before invocation and the
-        // thread never dereferences PipeClient afterwards, so closing only the
-        // thread handle is safe in that case.
-        if (GetThreadId(m_hReadThread) != GetCurrentThreadId()) {
-            // Disconnect has already signalled the stop event and cancelled
-            // pending I/O. Do not destroy this object until the worker has
-            // reaped its OVERLAPPED operation and stopped using its members.
-            WaitForSingleObject(m_hReadThread, INFINITE);
-        }
-        CloseHandle(m_hReadThread);
-        m_hReadThread = nullptr;
-    }
 }
 
 bool PipeClient::Connect(DWORD timeoutMs, const wchar_t* pipeName, HANDLE hCancel) {
@@ -215,50 +173,37 @@ bool PipeClient::SendMessage(const std::wstring& message, DWORD timeoutMs,
 }
 
 // ============================================================================
-// Background read thread — loops, reading messages until a terminal one
-// arrives (AUTH_SUCCESS, AUTH_TIMEOUT, etc.) or the pipe breaks.
-// STATUS: messages are dispatched immediately via m_onStatus so the CP
-// can update the LogonUI status text in real time.
-// ============================================================================
-
-DWORD WINAPI PipeClient::ReadThreadProc(LPVOID param) {
-    PipeClient* self = static_cast<PipeClient*>(param);
-    return self->ReadMessages(self->m_hReadStop);
-}
-
+// The credential worker owns this read loop, its deadline and both callbacks.
 bool PipeClient::ReadResponses(OnResponseCallback onResponse,
                                OnStatusCallback onStatus,
                                ipc::AuthDeadline deadline, HANDLE stop) {
-    if (!m_connected || !stop || m_hReadThread) return false;
-    m_onResponse = std::move(onResponse);
-    m_onStatus = std::move(onStatus);
-    m_authDeadline = deadline;
-    ReadMessages(stop);
-    return true;
-}
-
-DWORD PipeClient::ReadMessages(HANDLE stop) {
-    PipeClient* self = this;
-
+    if (!m_connected || !stop) return false;
+    const auto notifyFailure = [&] {
+        m_connected = false;
+        if (onResponse) onResponse(false, L"");
+    };
+    const auto notifyTimeout = [&] {
+        Disconnect();
+        if (onResponse) onResponse(true, ipc::MSG_AUTH_TIMEOUT);
+    };
     HANDLE readEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!readEvent) {
         FACELOGIN_ERROR(L"CreateEvent for pipe read failed: %lu", GetLastError());
-        self->NotifyReadFailure();
-        return 0;
+        notifyFailure();
+        return true;
     }
 
     // The OVERLAPPED object and buffer are owned by this thread and remain
     // alive until every pending read has either completed or been cancelled
     // and reaped with GetOverlappedResult.
     wchar_t buffer[4096] = {};
-    const auto deadline = self->m_authDeadline;
     while (true) {
         if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) {
             FACELOGIN_DEBUG(L"Background read: stop signaled — exiting");
             break;
         }
         if (ipc::RemainingAuthTimeMs(deadline) == 0) {
-            self->NotifyReadTimeout();
+            notifyTimeout();
             break;
         }
 
@@ -267,7 +212,7 @@ DWORD PipeClient::ReadMessages(HANDLE stop) {
         OVERLAPPED overlapped = {};
         overlapped.hEvent = readEvent;
         DWORD bytesRead = 0;
-        BOOL result = ReadFile(self->m_hPipe,
+        BOOL result = ReadFile(m_hPipe,
                                buffer,
                                static_cast<DWORD>(sizeof(buffer) - sizeof(wchar_t)),
                                nullptr,
@@ -281,35 +226,35 @@ DWORD PipeClient::ReadMessages(HANDLE stop) {
             const DWORD wait = WaitForMultipleObjects(ARRAYSIZE(waits), waits,
                                                       FALSE, ipc::RemainingAuthTimeMs(deadline));
             if (wait == WAIT_OBJECT_0) {
-                CancelIoEx(self->m_hPipe, &overlapped);
+                CancelIoEx(m_hPipe, &overlapped);
                 DWORD ignored = 0;
-                GetOverlappedResult(self->m_hPipe, &overlapped, &ignored, TRUE);
+                GetOverlappedResult(m_hPipe, &overlapped, &ignored, TRUE);
                 FACELOGIN_DEBUG(L"Background read: stop signaled — I/O cancelled");
                 break;
             }
             if (wait == WAIT_OBJECT_0 + 1) {
-                result = GetOverlappedResult(self->m_hPipe, &overlapped,
+                result = GetOverlappedResult(m_hPipe, &overlapped,
                                              &bytesRead, FALSE);
                 error = result ? ERROR_SUCCESS : GetLastError();
             } else {
-                CancelIoEx(self->m_hPipe, &overlapped);
+                CancelIoEx(m_hPipe, &overlapped);
                 DWORD ignored = 0;
-                GetOverlappedResult(self->m_hPipe, &overlapped, &ignored, TRUE);
+                GetOverlappedResult(m_hPipe, &overlapped, &ignored, TRUE);
                 if (wait == WAIT_TIMEOUT) {
                     SecureZeroMemory(buffer, sizeof(buffer));
-                    self->NotifyReadTimeout();
+                    notifyTimeout();
                     break;
                 }
                 error = GetLastError();
                 result = FALSE;
             }
         } else if (result) {
-            result = GetOverlappedResult(self->m_hPipe, &overlapped,
+            result = GetOverlappedResult(m_hPipe, &overlapped,
                                          &bytesRead, FALSE);
             error = result ? ERROR_SUCCESS : GetLastError();
         }
 
-        // Disconnect may race an immediately-completed read. Teardown wins;
+        // Cancellation may race an immediately-completed read. Teardown wins;
         // discard the completed message instead of issuing a late callback.
         if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) {
             FACELOGIN_DEBUG(L"Background read: stop won completion race");
@@ -317,7 +262,7 @@ DWORD PipeClient::ReadMessages(HANDLE stop) {
         }
         if (ipc::RemainingAuthTimeMs(deadline) == 0) {
             SecureZeroMemory(buffer, sizeof(buffer));
-            self->NotifyReadTimeout();
+            notifyTimeout();
             break;
         }
 
@@ -328,7 +273,7 @@ DWORD PipeClient::ReadMessages(HANDLE stop) {
             } else {
                 FACELOGIN_WARN(L"Background overlapped read failed: %lu", error);
             }
-            self->NotifyReadFailure();
+            notifyFailure();
             break;
         }
 
@@ -347,8 +292,8 @@ DWORD PipeClient::ReadMessages(HANDLE stop) {
             std::wstring statusText = msg.substr(wcslen(ipc::MSG_STATUS_PREFIX));
             FACELOGIN_INFO(L"Background read received: STATUS:%s",
                            statusText.substr(0, 80).c_str());
-            if (self->m_onStatus) {
-                self->m_onStatus(statusText);
+            if (onStatus) {
+                onStatus(statusText);
             }
             continue;  // keep looping for more messages
         }
@@ -359,20 +304,17 @@ DWORD PipeClient::ReadMessages(HANDLE stop) {
         // terminal result already received by LogonUI; the server will time
         // out and close its side after a bounded wait.
         SecureZeroMemory(buffer, sizeof(buffer));
-        if (!self->SendMessage(ipc::MSG_AUTH_ACK, ipc::RemainingAuthTimeMs(deadline), stop)) {
+        if (!SendMessage(ipc::MSG_AUTH_ACK, ipc::RemainingAuthTimeMs(deadline), stop)) {
             FACELOGIN_WARN(L"Failed to acknowledge terminal pipe message");
         }
         if (ipc::RemainingAuthTimeMs(deadline) == 0) {
             SecureZeroMemory(msg.data(), msg.size() * sizeof(wchar_t));
-            self->NotifyReadTimeout();
+            notifyTimeout();
             break;
         }
 
         // Deliver via callback, then scrub the remaining plaintext wstring
-        // before this thread exits. Copy the callback first: AUTH_SUCCESS may
-        // synchronously cause UnAdvise to destroy PipeClient while the
-        // callback is running. Nothing below may dereference self.
-        auto onResponse = self->m_onResponse;
+        // before the authentication worker returns.
         if (onResponse) onResponse(success, msg);
         SecureZeroMemory(msg.data(), msg.size() * sizeof(wchar_t));
         SecureZeroMemory(buffer, sizeof(buffer));
@@ -381,51 +323,11 @@ DWORD PipeClient::ReadMessages(HANDLE stop) {
 
     SecureZeroMemory(buffer, sizeof(buffer));
     CloseHandle(readEvent);
-    return 0;
-}
-
-bool PipeClient::StartBackgroundRead(OnResponseCallback onResponse,
-                                     OnStatusCallback onStatus,
-                                     ipc::AuthDeadline deadline) {
-    if (!m_connected || m_hPipe == INVALID_HANDLE_VALUE) return false;
-
-    // Join any previous thread
-    CleanupReadThread();
-
-    // Reset state
-    ResetEvent(m_hReadStop);
-    m_onResponse = std::move(onResponse);
-    m_onStatus   = std::move(onStatus);
-    m_authDeadline = deadline == ipc::AuthDeadline{} ? ipc::MakeAuthDeadline() : deadline;
-
-    m_hReadThread = CreateThread(
-        nullptr, 0,
-        ReadThreadProc, this,
-        0, nullptr);
-
-    if (!m_hReadThread) {
-        FACELOGIN_ERROR(L"Failed to create read thread: %lu", GetLastError());
-        m_connected = false;
-        return false;
-    }
     return true;
 }
 
 void PipeClient::Disconnect() {
-    // Signal first, then cancel the pending OVERLAPPED read while the pipe
-    // handle is still valid. The read thread reaps the cancelled operation
-    // before returning, so its stack OVERLAPPED and buffer cannot be released
-    // while the kernel still references them.
-    if (m_hReadStop) {
-        SetEvent(m_hReadStop);
-    }
-
-    if (m_hPipe != INVALID_HANDLE_VALUE) {
-        CancelIoEx(m_hPipe, nullptr);
-    }
     m_connected = false;
-
-    CleanupReadThread();
 
     if (m_hPipe != INVALID_HANDLE_VALUE) {
         CloseHandle(m_hPipe);

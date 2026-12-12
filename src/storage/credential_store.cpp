@@ -48,12 +48,12 @@ bool CredentialStore::RestorePlaintext() {
     if (!m_recordsSealed) return true;
     if (!m_hasDiskSnapshot) return false;
     if (!m_diskExists) { m_recordsSealed = false; m_users.clear(); return true; }
-    const bool ok = LoadDatabaseBytes(m_diskSnapshot, false);
+    const bool ok = LoadDatabaseBytes(m_diskSnapshot);
     if (!ok) { m_recordsSealed = true; m_cachedUserCount = 0; }
     return ok;
 }
 
-// Helpers for V6 serialization
+// Database persistence helpers
 namespace {
 
 // All product readers/writers use the same short-lived file lock. An obsolete
@@ -96,12 +96,7 @@ bool ReadDiskSnapshot(const std::wstring& path, bool& exists, std::string& bytes
     return static_cast<bool>(file);
 }
 
-bool PurgeRecoveryFiles(const std::wstring& path) {
-    if (!DeleteFileW((path + L".bak").c_str())) {
-        const DWORD error = GetLastError();
-        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;
-    }
-    // Crash leftovers from our atomic saves, including legacy backup upgrades.
+bool PurgeTemporaryFiles(const std::wstring& path) {
     for (const auto& pattern : {path + L".tmp.*", path + L".bak.tmp.*"}) {
         WIN32_FIND_DATAW entry{};
         HANDLE search = FindFirstFileW(pattern.c_str(), &entry);
@@ -113,7 +108,7 @@ bool PurgeRecoveryFiles(const std::wstring& path) {
         bool ok = true;
         do {
             const auto candidate = path.substr(0, path.find_last_of(L"\\/") + 1) + entry.cFileName;
-            if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !DeleteFileW(candidate.c_str())) {
+            if ((entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !DeleteFileW(candidate.c_str())) {
                 ok = false;
                 break;
             }
@@ -123,6 +118,14 @@ bool PurgeRecoveryFiles(const std::wstring& path) {
         if (!ok) return false;
     }
     return true;
+}
+
+bool PurgeRecoveryFiles(const std::wstring& path) {
+    if (!DeleteFileW((path + L".bak").c_str())) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;
+    }
+    return PurgeTemporaryFiles(path);
 }
 
 // Default label for a face: L"脸N" where N = face id.
@@ -155,75 +158,39 @@ bool CredentialStore::LoadDatabase() {
     DatabaseLock lock(GetDataDir());
     const auto path = GetDataDir() + L"\\data\\users.dat";
     m_hasDiskSnapshot = false;
-    if (!lock.valid() || !ReadPendingWithdrawals() || !LoadDatabaseFile(path, false)) return false;
+    if (!lock.valid() || !ReadPendingWithdrawals() || !LoadDatabaseFile(path)) return false;
     m_hasDiskSnapshot = ReadDiskSnapshot(path, m_diskExists, m_diskSnapshot);
     return m_hasDiskSnapshot;
 }
 
-bool CredentialStore::LoadDatabaseFile(const std::wstring& path, bool allowLegacy) {
+bool CredentialStore::LoadDatabaseFile(const std::wstring& path) {
     bool exists = false;
     std::string bytes;
     struct WipeBytes { std::string& bytes; ~WipeBytes() { if (!bytes.empty()) SecureZeroMemory(bytes.data(), bytes.size()); } } wipe{bytes};
     if (!ReadDiskSnapshot(path, exists, bytes)) return false;
-    if (!exists) { m_users.clear(); m_recordsSealed = false; m_loadedVersion = FILE_VERSION; return true; }
-    return LoadDatabaseBytes(bytes, allowLegacy);
+    if (!exists) { m_users.clear(); m_recordsSealed = false; return true; }
+    return LoadDatabaseBytes(bytes);
 }
 
-bool CredentialStore::LoadDatabaseBytes(std::string_view bytes, bool allowLegacy) {
+bool CredentialStore::LoadDatabaseBytes(std::string_view bytes) {
     m_users.clear();
     m_recordsSealed = false;
     m_cachedUserCount = 0;
-    m_loadedVersion = FILE_VERSION;
-    if (bytes.size() < 12 || bytes.size() > 1024 * 1024) return false;
+    if (bytes.size() < sizeof(CredentialHeader)) return false;
     CredentialHeader outer{};
-    memcpy(outer, bytes.data(), (std::min)(bytes.size(), sizeof(outer)));
-    std::vector<uint8_t> plain;
+    memcpy(outer, bytes.data(), sizeof(outer));
+    if (!ValidCredentialHeader(outer, bytes.size())) {
+        FACELOGIN_ERROR(L"Invalid or unsupported credential database header (version %u)", outer[1]);
+        return false;
+    }
+    auto plain = DpapiUtil::Unprotect(reinterpret_cast<const uint8_t*>(bytes.data() + sizeof(outer)),
+                                     bytes.size() - sizeof(outer));
     SecureVectorGuard<uint8_t> plainGuard(plain);
-    if (outer[1] == FILE_VERSION) {
-        if (!ValidCredentialHeader(outer, bytes.size())) return false;
-        plain = DpapiUtil::Unprotect(reinterpret_cast<const uint8_t*>(bytes.data() + sizeof(outer)), bytes.size() - sizeof(outer));
-        if (plain.size() < sizeof(outer) || memcmp(plain.data(), outer, sizeof(outer)) != 0) return false;
-        bytes = std::string_view(reinterpret_cast<const char*>(plain.data()), plain.size());
-    } else if (!allowLegacy && outer[1] != 4 && outer[1] != 5) {
-        return false;
-    }
-    MemoryReader buffer(bytes);
+    if (plain.size() < sizeof(outer) || memcmp(plain.data(), outer, sizeof(outer)) != 0) return false;
+    const uint32_t count = outer[2];
+    MemoryReader buffer(std::string_view(reinterpret_cast<const char*>(plain.data() + sizeof(outer)),
+                                         plain.size() - sizeof(outer)));
     std::istream file(&buffer);
-
-    // Read header
-    uint32_t magic = 0, version = 0, count = 0;
-    file.read(reinterpret_cast<char*>(&magic), sizeof(magic));
-    file.read(reinterpret_cast<char*>(&version), sizeof(version));
-    file.read(reinterpret_cast<char*>(&count), sizeof(count));
-
-    if (!file.good()) return false;
-
-    if (magic != kCredentialMagic) {
-        FACELOGIN_ERROR(L"Invalid database file (bad magic: 0x%08X)", magic);
-        return false;
-    }
-    if (version == 4 || version == 5) {
-        m_loadedVersion = version;
-        FACELOGIN_WARN(L"R50 database v%u is inactive: re-enroll all users with SFace", version);
-        return true; // Empty active database; old bytes remain until new enrollment saves.
-    }
-    if (version != FILE_VERSION && !(allowLegacy && (version == 6 || version == 7))) {
-        FACELOGIN_ERROR(L"Unsupported database version: %u", version);
-        return false;
-    }
-    uint32_t modelTag = 0;
-    file.read(reinterpret_cast<char*>(&modelTag), sizeof(modelTag));
-    if (!file.good() || modelTag != kRecognizerModelTag) {
-        FACELOGIN_ERROR(L"Database recognizer mismatch: re-enrollment required");
-        return false;
-    }
-    if (version == FILE_VERSION) {
-        file.read(reinterpret_cast<char*>(&outer[4]), sizeof(uint32_t));
-    }
-    if (count > kMaxUsers) {
-        FACELOGIN_ERROR(L"Invalid database user count: %u", count);
-        return false;
-    }
 
     std::vector<UserRecord> loadedUsers;
     loadedUsers.reserve(count);
@@ -283,7 +250,7 @@ bool CredentialStore::LoadDatabaseBytes(std::string_view bytes, bool allowLegacy
             file.read(reinterpret_cast<char*>(rec.encryptedPassword.data()), passLen);
         }
 
-        // V4: one or more faces, each with id/label/embedding.
+        // One or more faces, each with id/label/embedding.
         uint32_t faceCount = 0;
         file.read(reinterpret_cast<char*>(&faceCount), sizeof(faceCount));
         // Writer is capped at kMaxFacesPerUser; read-side is lenient to
@@ -324,20 +291,12 @@ bool CredentialStore::LoadDatabaseBytes(std::string_view bytes, bool allowLegacy
                       embLen * sizeof(float));
             if (!std::all_of(face.embedding.begin(), face.embedding.end(),
                              [](float v) { return std::isfinite(v); })) return false;
-            // V5 appends the slot's nominal pose angles; V4 records keep the
-            // invalid sentinel until re-enrollment. The sentinel itself is a
-            // legal stored value (legacy records round-trip it), so only
-            // non-finite data is corruption.
-            if (version >= 5) {
-                file.read(reinterpret_cast<char*>(&face.nominalYaw),
-                          sizeof(face.nominalYaw));
-                file.read(reinterpret_cast<char*>(&face.nominalPitch),
-                          sizeof(face.nominalPitch));
-                if (!std::isfinite(face.nominalYaw) ||
-                    !std::isfinite(face.nominalPitch)) {
-                    FACELOGIN_ERROR(L"Invalid nominal angle for face %u", face.id);
-                    return false;
-                }
+            // The finite no-angle sentinel is a valid stored value.
+            file.read(reinterpret_cast<char*>(&face.nominalYaw), sizeof(face.nominalYaw));
+            file.read(reinterpret_cast<char*>(&face.nominalPitch), sizeof(face.nominalPitch));
+            if (!std::isfinite(face.nominalYaw) || !std::isfinite(face.nominalPitch)) {
+                FACELOGIN_ERROR(L"Invalid nominal angle for face %u", face.id);
+                return false;
             }
             rec.faces.push_back(std::move(face));
         }
@@ -352,9 +311,8 @@ bool CredentialStore::LoadDatabaseBytes(std::string_view bytes, bool allowLegacy
 
     if (file.peek() != std::char_traits<char>::eof()) return false;
     m_users = std::move(loadedUsers);
-    m_loadedVersion = version;
     FACELOGIN_INFO(L"Loaded %zu user(s) from database (v%u)", m_users.size(),
-                   version);
+                   FILE_VERSION);
     return true;
 }
 
@@ -391,7 +349,7 @@ bool CredentialStore::DeletePersistedFace(const std::wstring& sid, uint32_t face
     if (sid.empty()) return false;
     DatabaseLock lock(GetDataDir());
     const auto path = GetDataDir() + L"\\data\\users.dat";
-    if (!lock.valid() || !LoadDatabaseFile(path, false)) return false;
+    if (!lock.valid() || !LoadDatabaseFile(path)) return false;
     // A failed deletion must not later restore its pre-delete cached ciphertext.
     // Until a successful retry/reload, releasing this operation makes auth fail closed.
     m_hasDiskSnapshot = false;
@@ -524,59 +482,20 @@ bool CredentialStore::RetryPendingWithdrawals() {
     return loaded && ok;
 }
 
-bool CredentialStore::UpgradeLegacyPasswords() {
+bool CredentialStore::ValidateStartupFiles() {
     DatabaseLock lock(GetDataDir());
     if (!lock.valid()) return false;
-    if (!DpapiUtil::IsSystemContext()) {
-        FACELOGIN_ERROR(L"Credential migration requires the SYSTEM service identity");
-        return false;
-    }
     const std::wstring main = GetDataDir() + L"\\data\\users.dat";
-    // Migrate the backup first. V8 is idempotent; ordinary reads reject V6/V7.
+    // Never rewrite an unsupported main or backup, even as an empty database.
     for (const auto& path : {main + L".bak", main}) {
-        if (!LoadDatabaseFile(path, true)) { m_users.clear(); return false; }
-        if (m_loadedVersion == FILE_VERSION) continue;
-        if (m_loadedVersion == 6) for (auto& user : m_users) {
-            auto plain = DpapiUtil::Unprotect(user.encryptedPassword);
-            auto encrypted = plain.empty() ? std::vector<uint8_t>{} : DpapiUtil::Protect(plain);
-            if (!plain.empty()) SecureZeroMemory(plain.data(), plain.size());
-            if (encrypted.empty()) {
-                m_users.clear();
-                FACELOGIN_ERROR(L"Legacy credential migration failed; database not replaced");
-                return false;
-            }
-            user.encryptedPassword = std::move(encrypted);
-        }
-        // V4/V5 remain inactive and become an empty V8 database, retiring
-        // passwords for the obsolete recognizer without importing old faces.
-        m_loadedVersion = FILE_VERSION;
-        if (!SaveDatabaseFile(path)) { m_users.clear(); return false; }
-        FACELOGIN_INFO(L"Upgraded credential file to service-identity protection");
+        const bool valid = LoadDatabaseFile(path);
+        m_users.clear();
+        if (!valid) return false;
     }
-    for (const auto& pattern : {main + L".tmp.*", main + L".bak.tmp.*"}) {
-        WIN32_FIND_DATAW entry{};
-        HANDLE search = FindFirstFileW(pattern.c_str(), &entry);
-        if (search == INVALID_HANDLE_VALUE) {
-            const auto error = GetLastError();
-            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;
-            continue;
-        }
-        bool ok = true;
-        do {
-            const auto candidate = main.substr(0, main.find_last_of(L"\\/") + 1) + entry.cFileName;
-            if ((entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !DeleteFileW(candidate.c_str())) { ok = false; break; }
-        } while (FindNextFileW(search, &entry));
-        if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
-        FindClose(search);
-        if (!ok) return false;
-    }
-    m_users.clear();
-    return true;
+    return PurgeTemporaryFiles(main);
 }
 
 bool CredentialStore::SaveDatabaseFile(const std::wstring& path) {
-    if (m_loadedVersion != FILE_VERSION && m_loadedVersion != 4 && m_loadedVersion != 5)
-        return false;
     // Validate before opening with truncation. Never persist mixed model spaces.
     if (m_users.size() > kMaxUsers) return false;
     for (const auto& user : m_users) {
@@ -647,7 +566,7 @@ bool CredentialStore::SaveDatabaseFile(const std::wstring& path) {
         file.write(reinterpret_cast<const char*>(&passLen), sizeof(passLen));
         file.write(reinterpret_cast<const char*>(rec.encryptedPassword.data()), passLen);
 
-        // Faces (V4)
+        // Faces
         uint32_t faceCount = static_cast<uint32_t>(rec.faces.size());
         file.write(reinterpret_cast<const char*>(&faceCount), sizeof(faceCount));
         for (const auto& face : rec.faces) {
@@ -668,7 +587,7 @@ bool CredentialStore::SaveDatabaseFile(const std::wstring& path) {
                            embLen * sizeof(float));
             }
 
-            // V5: nominal pose angles of the slot (sentinel round-trips).
+            // Nominal pose angles of the slot (sentinel round-trips).
             file.write(reinterpret_cast<const char*>(&face.nominalYaw),
                        sizeof(face.nominalYaw));
             file.write(reinterpret_cast<const char*>(&face.nominalPitch),

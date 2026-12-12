@@ -15,7 +15,7 @@
 
 ## 项目与目录
 
-LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wails 和 TypeScript/Vue，注册界面使用内嵌 HTML/CSS/JavaScript。机器可见标识统一使用 LockFace；卸载器和开发注销脚本兼容清理旧 FaceLogin 残留。源码内部前缀（命名空间 `facelogin::`、日志宏 `FACELOGIN_*`、CMake 函数与静态库目标 `facelogin_*`）保留历史命名。
+LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wails 和 TypeScript/Vue，注册界面使用内嵌 HTML/CSS/JavaScript。机器可见标识统一使用 LockFace；卸载器和开发注销脚本只清理 LockFace，不处理旧 FaceLogin 注册表项和目录。源码内部前缀（命名空间 `facelogin::`、日志宏 `FACELOGIN_*`、CMake 函数与静态库目标 `facelogin_*`）保留历史命名。
 
 | 目录 | 用途 |
 |---|---|
@@ -61,7 +61,7 @@ LockFace 是 Windows x64 桌面应用，核心为 C++20，安装器使用 Go/Wai
 - 仅支持 Windows x64。C++ 使用 `/utf-8`；不要依赖本机默认代码页。
 - 按现有同步方式保护共享状态：Win32 临界区、原子变量和事件。各模块的线程归属和锁约束见对应模块文档。
 - 函数以 `bool` 返回成功状态，详细错误通过 `FACELOGIN_ERROR` 记录；不用异常做控制流。
-- 密码保存在 `std::wstring` 中，所有退出路径都要清零；日志绝不记录密码。密码由 SYSTEM 服务使用用户作用域 DPAPI 保护；注册端通过已验证服务身份的加密专用 IPC 获取密文。身份与人脸模板也由父服务使用 SYSTEM 用户作用域 DPAPI 保护；注册端不得直接加载或保存数据库，管理 IPC 只返回元数据。模板按认证轮次恢复、结束清零；旧库及备份升级规则见 `docs/contracts/users-dat.md`。
+- 密码保存在 `std::wstring` 中，所有退出路径都要清零；日志绝不记录密码。密码由 SYSTEM 服务使用用户作用域 DPAPI 保护；注册端通过已验证服务身份的加密专用 IPC 获取密文。身份与人脸模板也由父服务使用 SYSTEM 用户作用域 DPAPI 保护；注册端不得直接加载或保存数据库，管理 IPC 只返回元数据。模板按认证轮次恢复、结束清零；主库及备份的版本校验规则见 `docs/contracts/users-dat.md`。
 - 处理 MSA 账户时，UPN 解析和当前进程令牌回退行为见 [`docs/modules/windows-clients.md`](docs/modules/windows-clients.md#账号身份)。无密码 MSA 账户必须被检测并阻止。
 - 安装器是 Go 项目，安装与卸载逻辑放在 `installer/LockFaceSetup/internal/`，参见 [`docs/modules/installer.md`](docs/modules/installer.md)。
 - 一次性验证和下载中间产物在任务结束时清理；正式 `build/` 输出保留。

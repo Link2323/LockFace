@@ -12,8 +12,7 @@ const (
 )
 
 // EnsureConfigDefaults creates the current config.json for a fresh install.
-// Existing configurations are unsupported by this release and are left intact
-// so a failed or incomplete uninstall is never silently rewritten.
+// Upgrades preserve the existing configuration, including user settings.
 func EnsureConfigDefaults(configPath string) error {
 	if _, err := os.Stat(configPath); err == nil {
 		return nil

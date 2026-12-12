@@ -1,11 +1,14 @@
 package internal
 
 import (
-	"golang.org/x/sys/windows"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
 )
 
 func TestInstallBoundary(t *testing.T) {
@@ -52,4 +55,59 @@ func TestBinaryComparison(t *testing.T) {
 			t.Fatal("unexpected binary comparison")
 		}
 	}
+}
+
+type uninstallServiceStub struct {
+	state            svc.State
+	stopErr          error
+	stopped, deleted bool
+}
+
+func (s *uninstallServiceStub) Query() (svc.Status, error) { return svc.Status{State: s.state}, nil }
+func (s *uninstallServiceStub) Control(cmd svc.Cmd) (svc.Status, error) {
+	if cmd != svc.Stop {
+		return svc.Status{}, errors.New("unexpected control")
+	}
+	s.stopped = true
+	if s.stopErr == nil {
+		s.state = svc.Stopped
+	}
+	return svc.Status{State: s.state}, s.stopErr
+}
+func (s *uninstallServiceStub) Delete() error {
+	s.deleted = true
+	if s.state != svc.Stopped {
+		return errors.New("still running")
+	}
+	return nil
+}
+
+func TestUninstallWaitsForStop(t *testing.T) {
+	s := &uninstallServiceStub{state: svc.Running, stopErr: errors.New("stop failed")}
+	if !errors.Is(deleteStoppedService(s), s.stopErr) || s.deleted {
+		t.Fatal("deleted after failed stop")
+	}
+	s.stopErr = nil
+	if err := deleteStoppedService(s); err != nil || !s.stopped || !s.deleted {
+		t.Fatal("stop and delete", err)
+	}
+	s = &uninstallServiceStub{state: svc.Stopped}
+	if err := deleteStoppedService(s); err != nil || s.stopped || !s.deleted {
+		t.Fatal("already stopped", err)
+	}
+}
+
+func TestUninstallOnlyCurrentProgramData(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ProgramData", root)
+	for _, name := range []string{"LockFace", "FaceLogin"} {
+		putFile(t, filepath.Join(root, name, "data", "marker"), "test")
+	}
+	if removed, pending, err := RemoveProgramData(); err != nil || !removed || pending {
+		t.Fatal(removed, pending, err)
+	}
+	if DirExists(filepath.Join(root, "LockFace")) {
+		t.Fatal("current data not removed")
+	}
+	wantFile(t, filepath.Join(root, "FaceLogin", "data", "marker"), "test")
 }

@@ -18,6 +18,8 @@
 
 ## 二、故障处理
 
+**升级兼容性**　当前服务仅支持 V8/SFC1。旧版主库或备份会阻止服务启动，覆盖安装时会触发安装器回滚流程。若日志显示不支持的数据库版本，请保留原文件，使用 Windows 密码登录。卸载会删除 LockFace 用户数据，不能用作保留录入的升级方式。
+
 ### 2.1 日志文件
 
 默认安装下，所有日志位于**安装目录**下 `%ProgramFiles%\LockFace\log\`（即注册表 `HKLM\SOFTWARE\LockFace\DataPath` 指向的目录，安装器默认把 DataPath 设为安装目录本身）：
@@ -31,7 +33,7 @@
 
 > 日志文件为 **UTF-8（无 BOM）**，记事本、`grep`、PowerShell 可直接读取。
 
-> 若你在 `%ProgramFiles%\LockFace\log\` 找不到日志，去 `%ProgramData%\LockFace\log\` 看——那是 DataPath 注册表值为空时的回退位置（默认部署不会触发）。查注册表 `HKLM\SOFTWARE\LockFace\DataPath` 可确认实际数据目录。
+> 若日志不在默认位置，先检查 `HKLM\SOFTWARE\LockFace\DataPath`。该值为空时，生产服务使用服务 EXE 所在目录；注册控制台、登录组件及未指定目录的开发服务回退到 `%ProgramData%\LockFace`。日志均位于相应目录的 `log` 子目录。
 
 ### 2.2 常见问题
 

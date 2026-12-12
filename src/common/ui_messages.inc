@@ -15,8 +15,6 @@
 {L"提交", L"Submit"},
 {L"重试提示", L"Retry hint"},
 {L"LockFace 控制台已在运行。", L"LockFace Console is already running."},
-{L"本版本已切换为 SFace。旧人脸数据已停用，请为每个账户重新录入正面、左转和右转人脸。完成录入前请使用 Windows 密码登录。", L"This version uses SFace. Old face data has been disabled. Enroll front, left and right faces again for each account. Use your Windows password until enrollment is complete."},
-{L"需要重新录入人脸", L"Face enrollment required"},
 {L"认证工作进程启动异常", L"Authentication worker startup error"},
 {L"认证工作进程启动失败，请使用密码登录", L"Authentication worker could not start. Use your password to sign in"},
 {L"认证组件状态异常，请使用密码登录", L"Authentication component state error. Use your password to sign in"},

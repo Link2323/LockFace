@@ -544,48 +544,21 @@ func RemoveInstalledDir(destDir string) (removed, rebootRequired bool, err error
 	return false, true, nil
 }
 
-// RemoveProgramData deletes the shared runtime-data directory
-// (%ProgramData%\LockFace: config.json, the enrolled face database users.dat,
-// logs, and the models cache). The installer points DataPath at the install
-// directory, so this directory is only populated when an older release used it
-// as the default or when the app was run standalone — but on such machines it
-// accumulates real data that should not survive a full uninstall. The
-// pre-rename directory name (FaceLogin) is cleaned as legacy residue.
-//
-// The path is resolved from %ProgramData% rather than the registry because the
-// uninstall flow deletes the registry key shortly after this call. A safety
-// guard mirrors IsSafeInstallDir: the resolved directory's base name must
-// match the expected product name (case-insensitive) before anything is
-// removed, so a maliciously empty or corrupted %ProgramData% can never turn
-// this into a recursive wipe of an arbitrary folder. Returns removed=true
-// when a directory was removed immediately; rebootRequired is true when
-// remaining entries were scheduled for reboot deletion.
+// RemoveProgramData removes only the current product's fallback directory.
 func RemoveProgramData() (removed, rebootRequired bool, err error) {
 	root := os.Getenv("ProgramData")
 	if root == "" {
 		return false, false, nil
 	}
-	for _, name := range []string{"LockFace", "FaceLogin"} {
-		dir := filepath.Join(root, name)
-		if !DirExists(dir) {
-			continue
-		}
-		// Guard: base name must match the product name exactly.
-		// Belt-and-suspenders against a tampered %ProgramData%.
-		if !strings.EqualFold(filepath.Base(filepath.Clean(dir)), name) {
-			return false, false, fmt.Errorf("unsafe ProgramData cleanup path: %s", dir)
-		}
-		pending, removeErr := removeAllOrScheduleReboot(dir)
-		if removeErr != nil {
-			return false, pending, removeErr
-		}
-		if !pending {
-			removed = true
-		} else {
-			rebootRequired = true
-		}
+	if !filepath.IsAbs(root) {
+		return false, false, fmt.Errorf("unsafe ProgramData path: %s", root)
 	}
-	return removed, rebootRequired, nil
+	dir := filepath.Join(root, "LockFace")
+	if !DirExists(dir) {
+		return false, false, nil
+	}
+	pending, err := removeAllOrScheduleReboot(dir)
+	return err == nil && !pending, pending, err
 }
 
 // Compare the staged and published binaries with the embedded payload.

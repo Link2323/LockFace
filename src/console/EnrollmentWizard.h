@@ -33,7 +33,7 @@ class EnrollmentAccounts;
 // to JavaScript via a COM host object.
 class EnrollmentWizard {
 public:
-    EnrollmentWizard();
+    EnrollmentWizard(const std::wstring& dataDir, bool fallback);
     ~EnrollmentWizard();
 
     // === Called from JS via host object ===
@@ -181,7 +181,7 @@ private:
     // The UI thread is the sole writer, so its own reads need no lock.
     AppConfig m_config;
     std::mutex m_configMutex;
-    float m_antiSpoofThreshold = 0.281f;
+    float m_antiSpoofThreshold = 0.28f;
 
     // Frame-grab thread (runs off UI thread — GrabFrame + JPEG encode + detection)
     std::thread m_frameThread;

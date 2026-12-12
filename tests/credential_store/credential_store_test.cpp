@@ -138,7 +138,7 @@ void MakePlainLegacyFixture(const std::wstring& root, uint32_t version) {
     SecureZeroMemory(plain.data(), plain.size());
 }
 
-void WriteValidV7Record(std::ofstream& file, const std::wstring& username,
+void WriteValidInnerRecord(std::ofstream& file, const std::wstring& username,
                         const std::wstring& sid) {
     WriteText(file, username);
     WriteText(file, L"");
@@ -354,7 +354,7 @@ void TestUpdateTemplateFace() {
     CleanupTempRoot(root);
 }
 
-void TestV7RoundTripAndReload() {
+void TestV8RoundTripAndReload() {
     const std::wstring root = MakeTempRoot();
     Check(!root.empty(), "temporary credential-store directory is created");
     if (root.empty()) return;
@@ -365,16 +365,16 @@ void TestV7RoundTripAndReload() {
     Check(writer.AddFace(L"roundtrip", L"roundtrip@example.test", L"SID-R",
                          encrypted, Basis(0), L"front"),
           "round-trip record is added");
-    Check(writer.SaveDatabase(), "V7 database saves");
+    Check(writer.SaveDatabase(), "V8 database saves");
 
     facelogin::CredentialStore reader;
     reader.SetDataDir(root);
     Check(reader.LoadDatabase() && reader.GetUserCount() == 1 &&
           reader.GetFaceCount(L"SID-R") == 1,
-          "V7 database reload preserves account and face");
+          "V8 database reload preserves account and face");
     const auto credential = reader.LoadCredentialForSid(L"SID-R");
     Check(credential && credential->password == L"round-trip-password",
-          "V7 reload preserves decryptable credential");
+          "V8 reload preserves decryptable credential");
 
     // Replace the file with a valid empty database. A previously authorized
     // SID must disappear immediately after the reload.
@@ -396,12 +396,12 @@ void TestV7RoundTripAndReload() {
     CleanupTempRoot(root);
 }
 
-void TestV7NominalAnglesAndLegacyRead() {
+void TestV8NominalAnglesAndLegacyRejection() {
     const std::wstring root = MakeTempRoot();
-    Check(!root.empty(), "temp root created for V7 nominal-angle tests");
+    Check(!root.empty(), "temp root created for V8 nominal-angle tests");
     if (root.empty()) return;
 
-    // V7 round trip: nominal angles persist per face.
+    // V8 round trip: nominal angles persist per face.
     {
         facelogin::CredentialStore writer;
         writer.SetDataDir(root);
@@ -412,20 +412,20 @@ void TestV7NominalAnglesAndLegacyRead() {
         Check(writer.AddFace(L"v5", L"", L"SID-V5", {}, Basis(1),
                              L"左转", nullptr, 30.0f, 0.0f),
               "left face with nominal yaw +30 is added");
-        Check(writer.SaveDatabase(), "V7 database saves");
+        Check(writer.SaveDatabase(), "V8 database saves");
         facelogin::CredentialStore reader;
         reader.SetDataDir(root);
-        Check(reader.LoadDatabase(), "V7 database reloads");
+        Check(reader.LoadDatabase(), "V8 database reloads");
         const auto& users = reader.GetUsers();
         Check(users.size() == 1 && users[0].faces.size() == 2 &&
                   users[0].faces[0].nominalYaw == 0.0f &&
                   users[0].faces[1].nominalYaw == 30.0f &&
                   users[0].faces[0].nominalPitch == 0.0f &&
                   users[0].faces[1].nominalPitch == 0.0f,
-              "V7 nominal angles round-trip per face");
+              "V8 nominal angles round-trip per face");
         auto credential = reader.LoadCredentialForSid(L"SID-V5");
         Check(credential && credential->password == L"v5-password",
-              "V7 reload preserves decryptable credential");
+              "V8 reload preserves decryptable credential");
 
         // Landing-clarity input: the winning account's second-nearest face
         // is exposed on IdentityMatch; a probe near face #1 reports face #2's
@@ -454,8 +454,8 @@ void TestV7NominalAnglesAndLegacyRead() {
         const auto originalBytes = ReadDatabaseBytes(root);
         facelogin::CredentialStore reader;
         reader.SetDataDir(root);
-        Check(reader.LoadDatabase() && reader.GetUserCount() == 0,
-              "old R50 databases remain inactive without conversion");
+        Check(!reader.LoadDatabase() && !reader.ValidateStartupFiles() && !reader.SaveDatabase(),
+              "old R50 databases cannot load or be overwritten");
         Check(!reader.LoadCredentialForSid(L"SID-LEGACY"),
               "old credentials cannot authenticate through the new store");
         Check(ReadDatabaseBytes(root) == originalBytes,
@@ -469,7 +469,7 @@ void TestV7NominalAnglesAndLegacyRead() {
     }
     facelogin::CredentialStore wrong;
     wrong.SetDataDir(root);
-    Check(!wrong.LoadDatabase(), "a V7 file with a different recognizer is rejected");
+    Check(!wrong.LoadDatabase(), "a V8 file with a different recognizer is rejected");
     CleanupTempRoot(root);
 }
 
@@ -505,7 +505,7 @@ void TestMalformedReloadIsTransactional() {
         Write(file, version);
         Write(file, count);
         Write(file, facelogin::kRecognizerModelTag);
-        WriteValidV7Record(file, L"first", L"SID-FIRST");
+        WriteValidInnerRecord(file, L"first", L"SID-FIRST");
         const uint32_t secondNameLength = 8;
         Write(file, secondNameLength);
     }
@@ -670,76 +670,31 @@ void TestEncryptedTemplateBoundary() {
         write(damaged);
         Check(!store.LoadDatabase() && store.GetUsers().empty(), "tampered header/ciphertext, truncation and trailing bytes fail closed");
     }
-    write(original);
-    MakePlainLegacyFixture(root, 7);
-    const auto old = ReadDatabaseBytes(root);
-    Check(!store.LoadDatabase(), "ordinary reads refuse unencrypted V7 templates");
-    if (facelogin::DpapiUtil::IsSystemContext()) {
-        Check(store.UpgradeLegacyPasswords() && store.LoadDatabase() && store.GetUsers().size() == 1 &&
-              store.GetUsers()[0].faces[0].embedding == embedding && store.GetUsers()[0].encryptedPassword == password,
-              "SYSTEM migrates V7 without re-enrollment or changing password protection");
-    } else {
-        Check(!store.UpgradeLegacyPasswords() && ReadDatabaseBytes(root) == old,
-              "non-SYSTEM cannot migrate templates or modify the legacy file");
+    const auto backup = root + L"\\data\\users.dat.bak";
+    for (uint32_t version : {6u, 7u}) {
+        write(original);
+        MakePlainLegacyFixture(root, version);
+        const auto old = ReadDatabaseBytes(root);
+        Check(!store.ValidateStartupFiles() && !store.LoadDatabase() && !store.SaveDatabase() &&
+              ReadDatabaseBytes(root) == old, "unsupported main stays untouched");
+        Check(MoveFileExW((root + L"\\data\\users.dat").c_str(), backup.c_str(),
+                          MOVEFILE_REPLACE_EXISTING), "prepare unsupported backup");
+        write(original);
+        Check(!store.ValidateStartupFiles() && ReadDatabaseBytes(root) == original,
+              "unsupported backup blocks startup without replacing the main");
+        std::ifstream saved(backup, std::ios::binary);
+        Check(std::string(std::istreambuf_iterator<char>(saved), {}) == old,
+              "unsupported backup stays untouched");
     }
-    CleanupTempRoot(root);
-}
-
-void TestLegacyPasswordMigration() {
-    const auto root = MakeTempRoot();
-    Check(!root.empty(), "migration fixture directory created");
-    if (root.empty()) return;
-    std::wstring password = L"migration-test-password";
-    DATA_BLOB input{static_cast<DWORD>(password.size() * sizeof(wchar_t)),
-                    reinterpret_cast<BYTE*>(password.data())}, output{};
-    Check(CryptProtectData(&input, nullptr, nullptr, nullptr, nullptr,
-                          CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN, &output),
-          "legacy machine-scope fixture encrypted");
-    if (!output.pbData) { CleanupTempRoot(root); return; }
-    const std::vector<uint8_t> legacy(output.pbData, output.pbData + output.cbData);
-    LocalFree(output.pbData);
-    facelogin::CredentialStore writer;
-    writer.SetDataDir(root);
-    Check(writer.AddFace(L"migration", L"", L"SID-MIGRATION", legacy, Basis(0),
-                         L"left", nullptr, 30.0f, 0.0f) && writer.SaveDatabase(),
-          "migration fixture records saved");
-    const auto main = root + L"\\data\\users.dat";
-    MakePlainLegacyFixture(root, 6);
-    Check(CopyFileW(main.c_str(), (main + L".bak").c_str(), FALSE), "legacy backup created");
-    const auto original = ReadDatabaseBytes(root);
-    facelogin::CredentialStore reader;
-    reader.SetDataDir(root);
-    Check(!reader.LoadDatabase() && reader.GetUserCount() == 0,
-          "ordinary loads cannot activate legacy machine-scope credentials");
-    if (!facelogin::DpapiUtil::IsSystemContext()) {
-        Check(!reader.UpgradeLegacyPasswords() && ReadDatabaseBytes(root) == original,
-              "non-SYSTEM migration fails without modifying legacy records");
-        std::puts("SYSTEM migration integration: not run (requires SYSTEM test process)");
-    } else {
-        Check(reader.UpgradeLegacyPasswords() && reader.LoadDatabase(), "SYSTEM migrates V6 main and backup");
-        auto credential = reader.LoadCredentialForSid(L"SID-MIGRATION");
-        Check(credential && credential->password == password, "migration preserves the password");
-        if (credential) SecureZeroMemory(credential->password.data(), credential->password.size() * sizeof(wchar_t));
-        const auto& users = reader.GetUsers();
-        Check(users.size() == 1 && users[0].faces[0].nominalYaw == 30.0f &&
-              users[0].encryptedPassword != legacy, "migration preserves faces and replaces old ciphertext");
-        Check(CopyFileW((main + L".bak").c_str(), main.c_str(), FALSE) && reader.LoadDatabase(),
-              "backup is independently loadable as V7");
-        const auto upgraded = ReadDatabaseBytes(root);
-        Check(reader.UpgradeLegacyPasswords() && ReadDatabaseBytes(root) == upgraded,
-              "repeated migration leaves V7 ciphertext unchanged");
-        // An undecryptable legacy file must never be replaced by an empty/new database.
-        {
-            std::ofstream file(main, std::ios::binary | std::ios::trunc);
-            Write(file, kFileMagic); Write(file, uint32_t{6}); Write(file, uint32_t{1});
-            Write(file, facelogin::kRecognizerModelTag);
-            WriteValidV7Record(file, L"broken", L"SID-BROKEN");
-        }
-        const auto broken = ReadDatabaseBytes(root);
-        Check(!reader.UpgradeLegacyPasswords() && ReadDatabaseBytes(root) == broken,
-              "undecryptable legacy credential leaves original file intact");
-    }
-    SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
+    Check(CopyFileW((root + L"\\data\\users.dat").c_str(), backup.c_str(), FALSE),
+          "prepare current backup");
+    const auto orphan = backup + L".tmp.test";
+    std::ofstream(orphan, std::ios::binary).put('x');
+    Check(store.ValidateStartupFiles() && store.LoadDatabase() && ReadDatabaseBytes(root) == original &&
+          GetFileAttributesW(orphan.c_str()) == INVALID_FILE_ATTRIBUTES,
+          "valid V8 startup preserves data and removes orphaned temporary files");
+    Check(GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES,
+          "startup retains a valid V8 backup");
     CleanupTempRoot(root);
 }
 
@@ -968,14 +923,13 @@ int wmain(int argc, wchar_t** argv) {
     TestPrivacyDeletion();
     TestIdentityScopedProtection();
     TestAtomicSaveFailure();
-    TestLegacyPasswordMigration();
     TestIdentityMatching();
     TestThresholds();
     TestPasswordBlobValidation();
     TestDeleteFace();
-    TestV7RoundTripAndReload();
+    TestV8RoundTripAndReload();
     TestUpdateTemplateFace();
-    TestV7NominalAnglesAndLegacyRead();
+    TestV8NominalAnglesAndLegacyRejection();
     TestUnsupportedVersionsAreRejected();
     TestMalformedReloadIsTransactional();
     if (g_failures != 0) {

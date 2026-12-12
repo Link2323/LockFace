@@ -97,15 +97,15 @@ function createSettingsModule(deps) {
   }
 
   function loadSettings() {
+    loadedConfig = null;
     try {
       var json = H.GetConfig();
       var cfg = JSON.parse(json);
       // Keep the full parsed config for onSaveSettings: the backend's BeginConfigSave
       // parser starts from defaults, so saving only the UI-managed keys would
       // silently reset non-UI fields (learning gates, alpha, interval, ...).
-      loadedConfig = cfg;
       document.getElementById('cfg-rotation').value = String(cfg.camera_rotation || 0);
-      document.getElementById('cfg-learning').checked = (cfg.ema_learning !== false);
+      document.getElementById('cfg-learning').checked = cfg.ema_learning === true;
       // Unlock tier {5,3,2}; anything unexpected displays as the standard 3.
       var unlockFrames = Number(cfg.unlock_frames || 3);
       if (unlockFrames !== 5 && unlockFrames !== 2) unlockFrames = 3;
@@ -117,28 +117,25 @@ function createSettingsModule(deps) {
       var currentCam = cfg.camera_device || '';
       // Keep the "default" option as first.
       camSel.innerHTML = "<option value=\"\">" + lfT("camera_default_option") + "</option>";
-      try {
-        var camList = JSON.parse(H.GetCameraList());
-        var found = false;
-        for (var i = 0; i < camList.length; i++) {
-          var opt = document.createElement('option');
-          opt.value = camList[i].path;
-          opt.textContent = camList[i].name || (lfT("camera") + (i + 1));
-          camSel.appendChild(opt);
-          if (currentCam && camList[i].path === currentCam) found = true;
-        }
-        if (found) {
-          camSel.value = currentCam;
-        } else if (currentCam) {
-          // Configured camera is no longer present — keep it visible so the
-          // user knows; the backend refuses to substitute another device.
-          var missingOpt = document.createElement('option');
-          missingOpt.value = currentCam;
-          missingOpt.textContent = lfT("not_found") + currentCam + ')';
-          camSel.appendChild(missingOpt);
-          camSel.value = currentCam;
-        }
-      } catch(e) {}
+      var camList = [];
+      try { camList = JSON.parse(H.GetCameraList()); } catch(e) {}
+      if (!Array.isArray(camList)) camList = [];
+      var found = false;
+      for (var i = 0; i < camList.length; i++) {
+        var opt = document.createElement('option');
+        opt.value = camList[i].path;
+        opt.textContent = camList[i].name || (lfT("camera") + (i + 1));
+        camSel.appendChild(opt);
+        if (currentCam && opt.value === currentCam) found = true;
+      }
+      // Enumeration failure must not switch a configured camera to the default.
+      if (currentCam && !found) {
+        var missingOpt = document.createElement('option');
+        missingOpt.value = currentCam;
+        missingOpt.textContent = lfT("not_found") + currentCam + ')';
+        camSel.appendChild(missingOpt);
+      }
+      camSel.value = currentCam;
 
       // match_threshold is now honored in the calibrated band [0.70, 1.00]
       // (EmbeddingThresholdForDim clamps outside values). Slider maps directly
@@ -155,39 +152,28 @@ function createSettingsModule(deps) {
       if (asThr > 0.50) asThr = 0.50;
       document.getElementById('cfg-antispoof-threshold').value = asThr;
       document.getElementById('cfg-asthr-val').textContent = asThr.toFixed(2);
-      // Learning gate cap: slider grid [0.60, 0.68]; hand-edited configs can be
-      // stricter (down to 0.35) — the loader honors that, the slider snaps to
-      // its own range on display (a settings save then writes the snapped
-      // value; the effective gate is min(user p20, cap) so this stays strict).
+      // Learning is read-only for SFace. Preserve the native snapshot on save.
       var lgThr = Number(cfg.learning_distance_gate || 0.65);
-      lgThr = Math.round((lgThr - 0.60) / 0.01) * 0.01 + 0.60;
-      if (lgThr < 0.60) lgThr = 0.60;
-      if (lgThr > 0.68) lgThr = 0.68;
       document.getElementById('cfg-learn-gate').value = lgThr;
       document.getElementById('cfg-learn-gate-val').textContent = lgThr.toFixed(2);
       syncSelects();
+      loadedConfig = cfg;
     } catch(e) { showBanner('settings', lfT("unable_to_load_settings") + e.message, 'error'); }
   }
 
   function onSaveSettings() {
-    if (saving) return;
-    // Single UI switch drives both learning channels so "off" means templates
-    // are strictly read-only (docs/work/in-progress/progressive-learning-v2.md red line 5).
-    var learning = document.getElementById('cfg-learning').checked;
+    if (saving || !loadedConfig) return;
     // The tier index tracks the radios via onchange; guard anyway so an out-
     // of-range state can never write a bogus unlock_frames.
     var tierIdx = (curTierIdx >= 0 && curTierIdx < UNLOCK_TIERS.length) ? curTierIdx : 1;
     // Round-trip the FULL config: UI-managed keys overridden, every other key
     // preserved from the last load (see loadSettings note on partial saves).
-    var cfg = Object.assign({}, loadedConfig || {}, {
+    var cfg = Object.assign({}, loadedConfig, {
       match_threshold: parseFloat(document.getElementById('cfg-threshold').value),
       anti_spoof_threshold: parseFloat(document.getElementById('cfg-antispoof-threshold').value),
       camera_rotation: parseInt(document.getElementById('cfg-rotation').value) || 0,
       camera_device: document.getElementById('cfg-camera').value,
-      ema_learning: learning,
-      failure_learning: learning,
-      unlock_frames: UNLOCK_TIERS[tierIdx].frames,
-      learning_distance_gate: parseFloat(document.getElementById('cfg-learn-gate').value)
+      unlock_frames: UNLOCK_TIERS[tierIdx].frames
     });
     showBanner('settings', lfT("saving_settings_and_waiting_for_the_service"), 'ok', 30000);
     saveConfig(cfg, function(status) {
@@ -207,15 +193,12 @@ function createSettingsModule(deps) {
     document.getElementById('cfg-rotation').value = '0';
     var camSel = document.getElementById('cfg-camera');
     if (camSel.querySelector('option[value=""]')) camSel.value = '';
-    document.getElementById('cfg-learning').checked = false;
     curTierIdx = 1;
     setTierChecked(curTierIdx);
     document.getElementById('cfg-threshold').value = 1.00;
     document.getElementById('cfg-threshold-val').textContent = '1.00';
     document.getElementById('cfg-antispoof-threshold').value = 0.28;
     document.getElementById('cfg-asthr-val').textContent = '0.28';
-    document.getElementById('cfg-learn-gate').value = 0.65;
-    document.getElementById('cfg-learn-gate-val').textContent = '0.65';
     syncSelects();
     showBanner('settings', lfT("defaults_restored_click_save_settings_to_apply"), 'ok');
   }

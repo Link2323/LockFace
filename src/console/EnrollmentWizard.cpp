@@ -7,14 +7,12 @@
 #include "log_viewer.h"
 #include "../common/logger.h"
 #include "../common/acl_util.h"
-#include "../common/registry_util.h"
 #include "../common/config_util.h"
 #include "../common/text_util.h"
 #include "../common/json_util.h"
 #include "../common/frame_image.h"
 #include "../common/model_hashes.h"
 #include "../common/sha256_util.h"
-#include <shlobj.h>
 #include <thread>
 #include <chrono>
 #include <cmath>
@@ -43,24 +41,14 @@ constexpr std::chrono::seconds kFaceHoldTime(3);
 
 namespace facelogin {
 
-EnrollmentWizard::EnrollmentWizard() {
-    std::wstring regData = ReadRegString(REGVAL_DATA_PATH, L"");
-    if (!regData.empty()) {
-        m_dataDir = regData;
-    } else {
-        wchar_t programData[MAX_PATH];
-        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, programData))) {
-            m_dataDir = std::wstring(programData) + L"\\LockFace";
-        } else {
-            m_dataDir = L"C:\\ProgramData\\LockFace";
-        }
-    }
+EnrollmentWizard::EnrollmentWizard(const std::wstring& dataDir, bool fallback)
+    : m_dataDir(dataDir) {
     // Secure the implicit fallback, for which this process may be the first
     // creator. Configured paths belong to the installer/service: the Console
     // and Service EXEs have different build output directories, so the
     // Console's EXE path cannot identify the service's development tree.
     // Failure is non-fatal here; the service enforces its own startup checks.
-    if (!regData.empty()) {
+    if (!fallback) {
         CreateDirectoryW(m_dataDir.c_str(), nullptr);
     } else if (!EnsureSecureDirectory(m_dataDir)) {
         FACELOGIN_ERROR(L"Cannot secure data directory: %s", m_dataDir.c_str());

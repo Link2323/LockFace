@@ -56,16 +56,11 @@ func WriteUninstallEntry(installDir, version string) error {
 	return nil
 }
 
-// DeleteUninstallEntry removes the Add/Remove Programs registration, plus the
-// pre-rename FaceLogin entry as legacy residue.
+// DeleteUninstallEntry removes the LockFace Add/Remove Programs entry.
 func DeleteUninstallEntry() error {
-	keys := []string{uninstallRegKey,
-		`SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FaceLogin`}
-	for _, key := range keys {
-		err := registry.DeleteKey(registry.LOCAL_MACHINE, key)
-		if err != nil && err != registry.ErrNotExist {
-			return fmt.Errorf("delete uninstall entry %s: %w", key, err)
-		}
+	err := registry.DeleteKey(registry.LOCAL_MACHINE, uninstallRegKey)
+	if err != nil && err != registry.ErrNotExist {
+		return fmt.Errorf("delete uninstall entry %s: %w", uninstallRegKey, err)
 	}
 	return nil
 }

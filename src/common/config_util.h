@@ -59,7 +59,7 @@ struct AppConfig {
     // (experimental, every frame binds). An attack must pass every counted
     // frame, so a per-frame false-accept q yields q^3 / q^5 / q^2; only the
     // 5-frame tier is calibrated (threshold-calibration.md), 3- and 2-frame
-    // tiers keep the 0.281 per-frame PAD threshold. The legacy bool key
+    // tiers share the configured PAD threshold (default 0.28). The legacy bool key
     // fast_unlock (2026-09-13) is honored on read when this key is absent:
     // true→3, false→5 — a recorded choice never silently shifts tier.
     int            unlock_frames          = 3;

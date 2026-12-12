@@ -4,9 +4,9 @@ setlocal enabledelayedexpansion
 REM ============================================================================
 REM LockFace - Unregister dev credential provider
 REM
-REM Cleans up legacy development registrations, so the "Face Login" tile
+REM Cleans up development registrations, so the "LockFace" tile
 REM stops appearing on the lock screen:
-REM   1. Kills any running LockFaceService (SCM service / worker)
+REM   1. Stops and unregisters the LockFace service via SCM
 REM   2. Unregisters the credential provider DLL (regsvr32 /u)
 REM   3. Removes leftover registry registrations (safety net -- regsvr32 /u
 REM      can't run if the DLL is already gone, and reg delete covers that)
@@ -41,22 +41,11 @@ echo.
 
 set "DLL=%SystemRoot%\System32\LockFaceCredentialProvider.dll"
 set "CLSID={C728CF60-ACEC-4680-9E93-43FBE403729C}"
-REM Pre-rename CLSID, kept so dev machines registered under the old identity
-REM get their tile cleaned up too.
-set "LEGACY_CLSID={B8F4C7A1-3D5E-4F2B-A9C6-1D8E7F3A5B2C}"
 set "CPKEY=HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%CLSID%"
 set "CLSIDKEY=HKLM\SOFTWARE\Classes\CLSID\%CLSID%"
-set "LEGACY_CPKEY=HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\%LEGACY_CLSID%"
-set "LEGACY_CLSIDKEY=HKLM\SOFTWARE\Classes\CLSID\%LEGACY_CLSID%"
 
-REM ---- [1/5] Kill all running LockFaceService instances ----
-call :note "[1/5] Killing LockFaceService instances..."
-taskkill /F /IM LockFaceService.exe >nul 2>&1
-if !errorlevel! equ 0 (
-    call :note "  Killed running instance(s)."
-) else (
-    call :note "  No running instance found (ok)."
-)
+REM ---- [1/5] Stop only the registered service ----
+call :note "[1/5] Stopping LockFaceService..."
 sc stop LockFaceService >nul 2>&1
 sc delete LockFaceService >nul 2>&1
 REM Sleep WITHOUT timeout.exe -- timeout can abort the whole batch when stdin
@@ -91,8 +80,6 @@ if !errorlevel! equ 0 (
 ) else (
     call :note "  Credential Providers key already gone (ok)."
 )
-reg delete "%LEGACY_CLSIDKEY%" /f >nul 2>&1
-reg delete "%LEGACY_CPKEY%" /f >nul 2>&1
 
 REM ---- [4/5] Delete credential provider DLL from System32 ----
 call :note "[4/5] Deleting credential provider DLL from System32..."
@@ -117,8 +104,6 @@ if !errorlevel! equ 0 (
 ) else (
     call :note "  No runtime key found (ok)."
 )
-REM Pre-rename leftover key, best effort.
-reg delete "HKLM\SOFTWARE\FaceLogin" /f >nul 2>&1
 
 REM ---- Verify ----
 reg query "%CLSIDKEY%" >nul 2>&1

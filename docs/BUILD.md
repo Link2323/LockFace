@@ -72,13 +72,13 @@ cmake --build build --config Release --target EnrollmentSupportTest IpcProtocolT
 
 `TemplateLearnerTest` 保留真实工作线程，通过可控时钟验证延迟处理、间隔边界和跨日衰减。`CredentialStoreTest` 还以临时数据库和实际时钟验证认证后学习、查询与删除的衔接。
 
-凭据保护回归：`CredentialStoreTest` 验证 V8 加密模板往返、缓存清理、其他身份拒绝、密文/外层 header 篡改拒绝和未升级 V6/V7 拒绝；SYSTEM 专用迁移用例在普通用户进程中明确跳过。`EnrollmentSupportTest` 验证假服务管道在端点身份验证失败时收不到密码或模板字节，并验证管理消息编解码、本人元数据、批量保存、容量失败及 SID 冒用拒绝。
+凭据保护回归：`CredentialStoreTest` 验证 V8 加密模板往返、缓存清理、其他身份拒绝、密文/外层 header 篡改拒绝和旧版本主库及备份拒绝、有效备份保留与残留临时文件清理。`EnrollmentSupportTest` 验证假服务管道在端点身份验证失败时收不到密码或模板字节，并验证管理消息编解码、本人元数据、批量保存、容量失败及 SID 冒用拒绝。
 
 可用 `build/tests/credential_store/Release/CredentialStoreTest.exe --benchmark-unseal` 测量真实 V8 `RestorePlaintext` 加清理：仅创建临时合成数据，5 账户/15 模板、1,000 轮，输出中位数/P95/最大值，结束自动清理；当前身份的基准不能代替 SYSTEM/Session 0 锁屏对照。
 
 `EnrollmentSupportTest` 与服务链接同一 `facelogin_service_requests` 静态库，通过独立管道和临时库验证分发、ACK、空库与损坏库认证失败、学习状态和无效录入请求。测试还使用真实 `PipeServer`，验证 Identification/Impersonation 客户端的启用管理员组授权、普通/deny-only 令牌和匿名客户端拒绝，以及每次检查后恢复服务线程身份。需分别在未提升权限和提升后的管理员进程中运行；仅普通用户用例无法发现管理员也被错误拒绝的回归。
 
-发布 V8 前仍需在 SYSTEM 身份下运行 `CredentialStoreTest.exe`，覆盖 V6/V7 主库/备份迁移及 V8 模板清理、完整性验证、幂等和损坏密文不覆盖原文件；再完成跨账号验证：SYSTEM 运行 `CredentialStoreTest.exe --write-scope-probe <绝对路径>` 生成仅含合成测试数据的密文，将文件复制到普通账号可读目录，该账号运行 `CredentialStoreTest.exe --reject-scope-probe <绝对路径>` 必须成功报告解密被拒绝。完成后删除探针文件。此项及真实 GUI 注册、密码更新、重启后锁屏登录不能由同账号单元测试替代。
+发布 V8 前仍需在 SYSTEM 身份下运行 `CredentialStoreTest.exe`，覆盖旧库拒绝、V8 模板清理、完整性验证和损坏密文不覆盖原文件；再完成跨账号验证：SYSTEM 运行 `CredentialStoreTest.exe --write-scope-probe <绝对路径>` 生成仅含合成测试数据的密文，将文件复制到普通账号可读目录，该账号运行 `CredentialStoreTest.exe --reject-scope-probe <绝对路径>` 必须成功报告解密被拒绝。完成后删除探针文件。此项及真实 GUI 注册、密码更新、重启后锁屏登录不能由同账号单元测试替代。
 
 ## 安装包构建
 

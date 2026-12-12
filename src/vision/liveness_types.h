@@ -13,7 +13,7 @@ namespace facelogin {
 // Both reduced tiers are user-facing speed/security trade-offs, NOT
 // calibration results (docs/work/completed/threshold-calibration.md is
 // five-frame; neither 3- nor 2-frame mode was recalibrated and both keep
-// the same per-frame 0.281 threshold). An attack must pass every counted
+// the same configured per-frame threshold, default 0.28). An attack must pass every counted
 // frame, so per-frame false-accept q yields q^5 / q^3 / q^2.
 inline int AntiSpoofCheckCount(int unlockFrames) {
     return (unlockFrames == 5 || unlockFrames == 2) ? unlockFrames : 3;

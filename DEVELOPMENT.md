@@ -77,7 +77,7 @@
 - 安装包载荷白名单（唯一事实源）：[`docs/BUILD.md`](docs/BUILD.md)
 - 命名管道线格式：[`docs/contracts/ipc.md`](docs/contracts/ipc.md)
 - 父服务/认证 worker 私有线格式：[`docs/contracts/auth-worker-ipc.md`](docs/contracts/auth-worker-ipc.md)
-- `users.dat` V8（SYSTEM DPAPI 保护身份与模板；服务启动升级 V6/V7 主库及备份，保留 SFace 人脸；V4/V5 停用重录）：[`docs/contracts/users-dat.md`](docs/contracts/users-dat.md)
+- `users.dat` V8（SYSTEM DPAPI 保护身份与模板；服务启动校验主库及备份，拒绝其他版本，不自动迁移）：[`docs/contracts/users-dat.md`](docs/contracts/users-dat.md)
 
 <a id="sec-paths"></a>
 ## 路径与配置
@@ -110,7 +110,7 @@ ProgramData 不是默认生产位置。
 
 运行期目录 ACL 在 `src/common/acl_util.*`：低权限所有者直接拒绝，可信所有者才允许修复；`data\` 严格策略覆盖已有文件。专项验证用 `AclUtilTest`，分别在普通和提升权限进程中运行；普通进程明确跳过管理员创建/修复用例。服务开发构建目录例外见模块文档。
 
-已知实现差异：`CredentialStore::GetDataDir()` 在调用方未设置目录时仍回退到旧 `%ProgramData%\FaceLogin`；当前服务和注册程序入口均显式设置 DataPath，因此生产入口不走此回退。修改存储路径时需留意此历史回退。
+存储层未设置目录时使用 `%ProgramData%\LockFace`。服务显式传入已验证的目录；注册端启动时解析一次 DataPath，模型预检和实际加载使用同一路径。
 
 配置字段事实源是 `src/common/config_util.h`;归一化逻辑在 `config_util.cpp`。认证阈值和实验依据只在服务模块与标定文档维护。
 

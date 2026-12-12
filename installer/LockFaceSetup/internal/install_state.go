@@ -152,7 +152,7 @@ func inspectService() (*previousService, error) {
 	return p, nil
 }
 
-func waitState(s *mgr.Service, target svc.State) error {
+func waitState(s serviceControl, target svc.State) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		st, err := s.Query()
@@ -176,6 +176,10 @@ func stopForUpdate(s *mgr.Service) error {
 	if s == nil {
 		return nil
 	}
+	return stopService(s)
+}
+
+func stopService(s serviceControl) error {
 	st, err := s.Query()
 	if err != nil {
 		return err

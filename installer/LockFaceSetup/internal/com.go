@@ -122,8 +122,7 @@ func SetDirectoryACL(dirPath string) error {
 // SetDataDirectoryACL locks down <installDir>\data — where users.dat lives.
 // Unlike the install dir, no Users entry is granted: everything that touches
 // data\ (service = SYSTEM, elevated console, LogonUI's header read = SYSTEM)
-// is privileged. V7 passwords use SYSTEM user-scope DPAPI, but the ACL still
-// protects account/face data and integrity, as well as pre-upgrade V6 files.
+// is privileged. V8 additionally protects credentials and templates with SYSTEM DPAPI.
 // Keep all files, including users.dat.bak, restricted.
 // Must run AFTER SetDirectoryACL on the parent: that
 // call's /T sweeps would re-apply the Users entry onto the data subtree.

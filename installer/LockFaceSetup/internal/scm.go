@@ -36,35 +36,21 @@ func ServiceExists(name string) (bool, error) {
 	return true, nil
 }
 
-// stopService kills the service process and waits for SCM to observe STOPPED.
-// LockFaceService does not handle a graceful SCM stop request, so the
-// process is terminated directly. The wait closes the race between process
-// exit and the SCM state update.
-func stopService(s *mgr.Service) error {
-	if s == nil {
-		return nil
+type serviceControl interface {
+	Query() (svc.Status, error)
+	Control(svc.Cmd) (svc.Status, error)
+}
+
+type removableService interface {
+	serviceControl
+	Delete() error
+}
+
+func deleteStoppedService(s removableService) error {
+	if err := stopService(s); err != nil {
+		return fmt.Errorf("stop service before deletion: %w", err)
 	}
-
-	_, _ = RunCommand("taskkill", "/f", "/im", "LockFaceService.exe")
-
-	for i := 0; i < 10; i++ {
-		time.Sleep(500 * time.Millisecond)
-		status, err := s.Query()
-		if err != nil {
-			if err == windows.ERROR_SERVICE_DOES_NOT_EXIST ||
-				err == windows.ERROR_SERVICE_MARKED_FOR_DELETE {
-				return nil
-			}
-			return fmt.Errorf("query service status: %w", err)
-		}
-		if status.State == windows.SERVICE_STOPPED {
-			return nil
-		}
-	}
-
-	// The process was killed; SCM can still be slow to publish STOPPED. The
-	// caller may proceed to Delete and handle the marked-for-delete result.
-	return nil
+	return s.Delete()
 }
 
 // waitForServiceGone waits for SCM to finish an asynchronous DeleteService.
@@ -111,8 +97,7 @@ func StopAndDeleteService() error {
 		return fmt.Errorf("open for delete: %w", err)
 	}
 
-	stopErr := stopService(s)
-	err = s.Delete()
+	err = deleteStoppedService(s)
 	s.Close()
 	if err != nil {
 		if err == windows.ERROR_SERVICE_MARKED_FOR_DELETE {
@@ -120,9 +105,6 @@ func StopAndDeleteService() error {
 				return fmt.Errorf("service marked for deletion but did not disappear: %w", waitErr)
 			}
 			return nil
-		}
-		if stopErr != nil {
-			return fmt.Errorf("delete service after stop failed: %v: %w", stopErr, err)
 		}
 		return fmt.Errorf("delete service: %w", err)
 	}

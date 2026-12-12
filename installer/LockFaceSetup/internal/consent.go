@@ -40,17 +40,14 @@ func RecordConsent() error {
 // console's consent gate stores under HKCU\SOFTWARE\LockFace (version +
 // time, nothing else). PRIVACY.txt 7.6 describes best-effort uninstall
 // cleanup, so uninstall deletes that key for the current
-// user and for every profile hive currently mounted under HKEY_USERS; the
-// pre-rename SOFTWARE\FaceLogin key is swept too. Best effort: hives of
-// profiles that are not logged on are not mounted and are left alone; a hive
+// user and for every profile hive currently mounted under HKEY_USERS.
+// Best effort: unmounted profiles are left alone. A hive
 // that refuses deletion does not stop the sweep.
 func DeletePerUserConsentRecords() error {
-	keyNames := []string{`SOFTWARE\LockFace`, `SOFTWARE\FaceLogin`}
+	const name = "SOFTWARE\\LockFace"
 	var errs []error
-	for _, name := range keyNames {
-		if err := deleteRegKeyTree(registry.CURRENT_USER, name); err != nil {
-			errs = append(errs, fmt.Errorf("current user %s: %w", name, err))
-		}
+	if err := deleteRegKeyTree(registry.CURRENT_USER, name); err != nil {
+		errs = append(errs, fmt.Errorf("current user %s: %w", name, err))
 	}
 	sids := []string{}
 	if users, err := registry.OpenKey(registry.USERS, "", registry.ENUMERATE_SUB_KEYS); err != nil {
@@ -65,10 +62,8 @@ func DeletePerUserConsentRecords() error {
 		}
 	}
 	for _, sid := range sids {
-		for _, name := range keyNames {
-			if err := deleteRegKeyTree(registry.USERS, sid+`\`+name); err != nil {
-				errs = append(errs, fmt.Errorf("hive %s %s: %w", sid, name, err))
-			}
+		if err := deleteRegKeyTree(registry.USERS, sid+`\`+name); err != nil {
+			errs = append(errs, fmt.Errorf("hive %s %s: %w", sid, name, err))
 		}
 	}
 	return errors.Join(errs...)

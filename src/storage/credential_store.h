@@ -15,7 +15,7 @@ namespace facelogin {
 //
 // V8 stores a minimal 20-byte header and one SYSTEM-user-scope DPAPI blob.
 // Its protected payload repeats that header and contains all account/face data.
-// See docs/contracts/users-dat.md for migration and persistence semantics.
+// See docs/contracts/users-dat.md for validation and persistence semantics.
 
 struct UserRecord {
     ~UserRecord() { SecureClearWString(username); SecureClearWString(upn); SecureClearWString(sid); }
@@ -41,7 +41,7 @@ public:
     void ReleasePlaintext();
     bool RestorePlaintext();
 
-    // Set the data directory path. Default: PROGRAMDATA/FaceLogin/
+    // Set the data directory path. Default: PROGRAMDATA/LockFace/
     void SetDataDir(const std::wstring& dir) {
         ReleasePlaintext();
         m_recordsSealed = false;
@@ -56,9 +56,8 @@ public:
     // Load users.dat from disk. Returns true on success.
     bool LoadDatabase();
 
-    // SYSTEM-service startup only: seal V6/V7 main and backup databases;
-    // re-protect V6 passwords and retire inactive V4/V5 secrets.
-    bool UpgradeLegacyPasswords();
+    // Validate both snapshots before accepting requests or removing orphaned temporary files.
+    bool ValidateStartupFiles();
 
     // Save current in-memory records to users.dat. Returns true on success.
     bool SaveDatabase(bool refreshBackup = false);
@@ -261,12 +260,11 @@ private:
     bool IsWithdrawalBlocked(const std::wstring& sid) const;
     bool m_withdrawalsReadable = true;
     std::vector<std::wstring> m_pendingWithdrawals;
-    bool LoadDatabaseFile(const std::wstring& path, bool allowLegacy);
-    bool LoadDatabaseBytes(std::string_view bytes, bool allowLegacy);
+    bool LoadDatabaseFile(const std::wstring& path);
+    bool LoadDatabaseBytes(std::string_view bytes);
     bool m_recordsSealed = false;
     size_t m_cachedUserCount = 0;
     bool SaveDatabaseFile(const std::wstring& path);
-    uint32_t m_loadedVersion = kCredentialDatabaseVersion;
     std::wstring m_dataDir;  // If empty, uses default
     std::vector<UserRecord> m_users;
     bool m_hasDiskSnapshot = false;

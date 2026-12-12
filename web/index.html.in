@@ -308,7 +308,7 @@
           <label><span data-i18n="update_strength">自动更新幅度</span></label>
           <span class="set-val" id="cfg-learn-gate-val">0.65</span>
         </div>
-        <input type="range" id="cfg-learn-gate" disabled min="0.60" max="0.68" value="0.65" step="0.01"
+        <input type="range" id="cfg-learn-gate" disabled min="0.35" max="0.68" value="0.65" step="0.01"
                oninput="document.getElementById('cfg-learn-gate-val').textContent=parseFloat(this.value).toFixed(2)">
         <div class="slider-ends"><span><span data-i18n="conservative_smaller_updates">保守（更新少）</span></span><span><span data-i18n="aggressive_larger_updates">积极（更新多）</span></span></div>
       </div>

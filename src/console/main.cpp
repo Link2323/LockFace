@@ -3,7 +3,6 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <string>
-#include <fstream>
 #include "WebviewHost.h"
 #include "EnrollmentWizard.h"
 #include "../common/logger.h"
@@ -74,18 +73,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         return 0;
     }
 
-    // Check models exist
-    std::wstring modelsDir;
-    {
-        std::wstring regData = ReadRegString(REGVAL_DATA_PATH, L"");
-        if (!regData.empty())
-            modelsDir = regData + L"\\models";
-        else {
-            wchar_t programData[MAX_PATH];
-            SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, programData);
-            modelsDir = std::wstring(programData) + L"\\FaceLogin\\models";
-        }
+    // Resolve once so the preflight and inference use the same directory.
+    auto dataDir = ReadRegString(REGVAL_DATA_PATH, L"");
+    const bool fallback = dataDir.empty();
+    if (fallback) {
+        wchar_t programData[MAX_PATH]{};
+        dataDir = SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, 0, programData))
+            ? std::wstring(programData) + L"\\LockFace" : L"C:\\ProgramData\\LockFace";
     }
+    const auto modelsDir = dataDir + L"\\models";
     // Check models exist. The enrollment app uses the ONNX pipeline
     // exclusively (SCRFD detection + SFace recognition); no landmark
     // model is loaded at runtime anymore (the 5 keypoints come from SCRFD).
@@ -100,31 +96,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         return 1;
     }
 
-    // Old faces cannot authenticate with SFace. Leave the old file untouched
-    // until the user explicitly completes fresh enrollment.
-    {
-        const std::wstring database = modelsDir.substr(0, modelsDir.size() - 7) + L"\\data\\users.dat";
-        std::ifstream file(database, std::ios::binary);
-        uint32_t magic = 0, version = 0;
-        file.read(reinterpret_cast<char*>(&magic), sizeof(magic));
-        file.read(reinterpret_cast<char*>(&version), sizeof(version));
-        if (file.good() && magic == 0x474F4C46 && (version == 4 || version == 5)) {
-            MessageBoxW(nullptr,
-                facelogin::ui::Text(L"本版本已切换为 SFace。旧人脸数据已停用，请为每个账户重新录入正面、左转和右转人脸。完成录入前请使用 Windows 密码登录。"),
-                facelogin::ui::Text(L"需要重新录入人脸"), MB_OK | MB_ICONINFORMATION);
-        }
-    }
-
     // COM for WebView2 + WIC
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-    // Preview pacing does not need a large inference pool: cap this process's
-    // ONNX thread count. The face service keeps its tuned default (see
-    // docs/performance-baseline.md perf2). Must run before the first model
-    // initialization inside StartPreview.
+    // Limit preview inference threads before the first model initialization.
     facelogin::SetOnnxThreadCap(4);
 
-    facelogin::EnrollmentWizard wizard;
+    facelogin::EnrollmentWizard wizard(dataDir, fallback);
 
     WebviewHost host(hInstance, &wizard);
 

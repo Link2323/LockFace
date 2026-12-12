@@ -68,7 +68,7 @@ function page(overrides) {
   function element(key) {
     if (!elements.has(key)) elements.set(key, {
       checked: true, style: {}, disabled: false, value: '', textContent: '',
-      children: [], attrs: {},
+      children: [], attrs: {}, appendChild(child) { this.children.push(child); },
       classList: (() => {
         const set = new Set();
         return {
@@ -109,7 +109,7 @@ function page(overrides) {
   }, overrides.host);
   const context = vm.createContext({
     ...timers, window: { ...timers, getSelection: () => null, chrome: { webview: { hostObjects: { sync: { host } } } } },
-    document: { getElementById: element, documentElement: element('html'),
+    document: { getElementById: element, documentElement: element('html'), createElement: () => ({}),
                 querySelectorAll: () => [], addEventListener() {} },
     // preview.js delivers frames to the canvas by assigning img.src and
     // waiting for onload; fire it synchronously so frame arrival — and the
@@ -1225,6 +1225,49 @@ test('saving settings round-trips non-UI config keys through the loaded snapshot
   assert.equal(saved.camera_rotation, 180);   // UI-managed key overridden
   assert.equal(saved.secret_key, 'keep-me');  // non-UI key survives the round trip
   assert.equal(p.element('btn-save-settings').disabled, false); // withBusy restored the button
+});
+
+test('camera enumeration errors and missing devices preserve the selected device on save', () => {
+  for (const GetCameraList of [() => { throw new Error('offline'); }, () => '{', () => '[]',
+    () => '[{"path":"other"}]', () => '[{"path":"selected-01"}]']) {
+    const p = page({host: {GetCameraList}});
+    p.state.config.camera_device = 'selected-01';
+    p.app.settings.load();
+    assert.equal(p.element('cfg-camera').value, 'selected-01');
+    assert.ok(p.element('cfg-camera').children.some(opt => opt.value === 'selected-01'));
+    p.element('cfg-rotation').value = '180';
+    p.app.settings.save();
+    runDeferred(p);
+    assert.equal(JSON.parse(p.calls.setConfig[0]).camera_device, 'selected-01');
+  }
+});
+
+test('disabled learning settings retain their values and absent flags display off', () => {
+  const p = page();
+  delete p.state.config.ema_learning;
+  p.state.config.failure_learning = false;
+  p.state.config.learning_distance_gate = 0.42;
+  p.app.settings.load();
+  assert.equal(p.element('cfg-learning').checked, false);
+  assert.equal(p.element('cfg-learn-gate-val').textContent, '0.42');
+  p.element('cfg-learn-gate').value = 0.65;
+  p.app.settings.save();
+  runDeferred(p);
+  const saved = JSON.parse(p.calls.setConfig[0]);
+  assert.equal(saved.learning_distance_gate, 0.42);
+  assert.equal(saved.failure_learning, false);
+  assert.equal(saved.ema_learning, undefined);
+});
+
+test('failed settings refresh cannot submit a stale snapshot', () => {
+  let available = true;
+  const p = page({host: {GetConfig() { return available ? '{}' : '{'; }}});
+  p.app.settings.load();
+  available = false;
+  p.app.settings.load();
+  p.app.settings.save();
+  runDeferred(p);
+  assert.equal(p.calls.setConfig.length, 0);
 });
 
 test('unlock tier selector maps config frames to the matching radio and saves the picked tier', () => {
