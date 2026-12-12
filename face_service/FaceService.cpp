@@ -28,26 +28,6 @@
 
 namespace facelogin {
 
-// The public pipe serializes auth and administration. The store lock still
-// protects the boundary against learner callbacks; learning is disabled for
-// the current recognizer. Every auth return path scrubs the plaintext records.
-class AuthTemplateLease {
-public:
-    AuthTemplateLease(CredentialStore& store, CRITICAL_SECTION& lock) : store(store), lock(lock) {
-        EnterCriticalSection(&lock);
-        const auto start = std::chrono::steady_clock::now();
-        valid = store.RestorePlaintext();
-        decryptMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        LeaveCriticalSection(&lock);
-    }
-    ~AuthTemplateLease() { EnterCriticalSection(&lock); store.ReleasePlaintext(); LeaveCriticalSection(&lock); }
-    bool valid = false;
-    double decryptMs = 0;
-private:
-    CredentialStore& store;
-    CRITICAL_SECTION& lock;
-};
-
 static constexpr wchar_t SERVICE_NAME[] = L"LockFaceService";
 
 // Decide whether the service should preload models immediately. At the sign-in
@@ -93,10 +73,7 @@ static void SecureClearMatchPassword(std::optional<CredentialStore::MatchResult>
 
 FaceService::~FaceService() {
     m_residency.Stop();
-    // Learner first: its Stop() flushes pending template updates through the
-    // hooks, which take m_storeLock — both must still be alive here.
-    if (m_learner) m_learner->Stop();
-    if (m_storeLockReady) DeleteCriticalSection(&m_storeLock);
+
 }
 
 void WINAPI FaceService::ServiceMain(DWORD argc, LPWSTR* argv) {
@@ -205,150 +182,6 @@ DWORD WINAPI FaceService::HandlerEx(DWORD control, DWORD eventType,
     }
 }
 
-// Persist template-learning updates. Runs only on the learner thread or at
-// service shutdown. The first flush of a local day refreshes users.dat.bak —
-// the rollback copy of last resort; failure only logs (learning is
-// best-effort and must never block the write path).
-void FaceService::FlushLearnedTemplates() {
-    if (!m_store) return;
-    const int today = LocalDayStamp();
-    EnterCriticalSection(&m_storeLock);
-    if (!m_store->SaveDatabase(m_learningBakDay != today)) {
-        FACELOGIN_ERROR(L"Template learning flush: SaveDatabase failed "
-                        L"(updates retained in memory)");
-    } else m_learningBakDay = today;
-    LeaveCriticalSection(&m_storeLock);
-}
-
-void FaceService::StartTemplateLearner() {
-    if (!m_config.ema_learning) {
-        m_learner.reset();
-        return;
-    }
-    {
-        TemplateLearner::Hooks hooks;
-        hooks.fetchTemplate = [this](const std::wstring& sid, uint32_t faceId,
-                                     TemplateLearner::TemplateSnapshot& out) {
-            EnterCriticalSection(&m_storeLock);
-            const auto& users = m_store->GetUsers();
-            for (const auto& u : users) {
-                if (u.sid != sid) continue;
-                for (const auto& f : u.faces) {
-                    if (f.id == faceId) {
-                        out.embedding = f.embedding;
-                        out.nominalYaw = f.nominalYaw;
-                        out.nominalPitch = f.nominalPitch;
-                        LeaveCriticalSection(&m_storeLock);
-                        return true;
-                    }
-                }
-            }
-            LeaveCriticalSection(&m_storeLock);
-            return false;
-        };
-        hooks.commit = [this](const LearningSample& s, const std::vector<float>& blended,
-                              float) {
-            EnterCriticalSection(&m_storeLock);
-            const bool ok = m_store->UpdateTemplateFace(s.sid, s.faceId, blended);
-            LeaveCriticalSection(&m_storeLock);
-            return ok;
-        };
-        hooks.flush = [this]() { FlushLearnedTemplates(); };
-        LearningConfig learning;
-        learning.enabled = m_config.ema_learning;
-        learning.alpha = m_config.learning_alpha;
-        learning.distanceGate = m_config.learning_distance_gate;
-        learning.normFloor = m_config.learning_norm_floor;
-        learning.minIntervalSec = m_config.learning_min_interval_sec;
-        if (m_learner) {
-            m_learner->UpdateConfig(learning);
-        } else {
-            m_learner = std::make_unique<TemplateLearner>(learning, std::move(hooks));
-        }
-    }
-}
-
-// Learner handoff. Public-pipe thread only. The era distance windows live
-// inside the learner (per-slot, keyed by the pose-selected target —
-// 2026-09-05 revision); this side carries no learning statistics anymore.
-void FaceService::SubmitLearningCandidate(const LearningSample& best) {
-    if (!best.faceId || !m_config.ema_learning) return;
-    if (m_learner) {
-        m_learner->Enqueue(best);
-    }
-}
-
-// LEARNING_STATUS body. Compact single-message JSON (short keys, no pretty
-// printing): the public pipe has no fragmentation, so the payload has to
-// stay well inside the client's fixed read buffer.
-std::wstring FaceService::BuildLearningStatusJson() {
-    auto localTime = [](std::chrono::system_clock::time_point tp,
-                        wchar_t* buf, size_t len) {
-        const std::time_t tt = std::chrono::system_clock::to_time_t(tp);
-        std::tm localTm{};
-        if (localtime_s(&localTm, &tt) != 0) {
-            wcsncpy_s(buf, len, L"?", _TRUNCATE);
-            return;
-        }
-        swprintf_s(buf, len, L"%04d-%02d-%02d %02d:%02d:%02d",
-                   localTm.tm_year + 1900, localTm.tm_mon + 1, localTm.tm_mday,
-                   localTm.tm_hour, localTm.tm_min, localTm.tm_sec);
-    };
-
-    std::wostringstream ss;
-    ss << L"{\"enabled\":" << (m_config.ema_learning ? L"true" : L"false")
-       << L",\"gate_cap\":" << m_config.learning_distance_gate
-       << L",\"alpha\":" << m_config.learning_alpha
-       << L",\"interval\":" << m_config.learning_min_interval_sec;
-
-    ss << L",\"faces\":[";
-    bool first = true;
-    if (m_learner) {
-        for (const LearningFaceStatus& st : m_learner->FaceStatuses()) {
-            if (!first) ss << L",";
-            first = false;
-            wchar_t last[24] = L"";
-            if (st.hadAccept) localTime(st.lastAccept, last, 24);
-            // Slot-level era window (2026-09-05): the p20 of THIS slot's
-            // processed distances, or -1 while it holds fewer than 5 entries
-            // (the gate then falls back to the account's pooled window).
-            ss << L"{\"user\":\"" << JsonEscape(st.username) << L"\""
-               << L",\"face\":" << st.faceId
-               << L",\"label\":\"" << JsonEscape(st.faceLabel) << L"\""
-               << L",\"total\":" << st.acceptedTotal
-               << L",\"today\":" << st.acceptedToday
-               << L",\"last\":\"" << last << L"\""
-               << L",\"era_p20\":" << st.eraP20
-               << L",\"era_rounds\":" << st.eraRounds
-               << L"}";
-        }
-    }
-    ss << L"]";
-
-    ss << L",\"recent\":[";
-    first = true;
-    if (m_learner) {
-        for (const LearningEvent& ev : m_learner->RecentEvents(24)) {
-            if (!first) ss << L",";
-            first = false;
-            wchar_t t[24] = L"";
-            localTime(ev.time, t, 24);
-            ss << L"{\"t\":\"" << t << L"\""
-               << L",\"user\":\"" << JsonEscape(ev.username) << L"\""
-               << L",\"face\":" << ev.faceId
-               << L",\"label\":\"" << JsonEscape(ev.faceLabel) << L"\""
-               << L",\"ok\":" << (ev.accepted ? L"true" : L"false")
-               << L",\"reason\":\"" << (ev.reason ? ev.reason : L"") << L"\""
-               << L",\"d\":" << ev.distance
-               << L",\"gate\":" << ev.gate;
-            if (ev.accepted) ss << L",\"alpha\":" << ev.alphaUsed;
-            ss << L"}";
-        }
-    }
-    ss << L"]}";
-    return ss.str();
-}
-
 bool FaceService::Initialize() {
     // Resolve the data directory through the security whitelist check
     // (security #3 — DataPath registry redirection defense). The registry
@@ -404,25 +237,8 @@ bool FaceService::Initialize() {
     FACELOGIN_INFO(L"Data dir: %s", m_dataDir.c_str());
     FACELOGIN_INFO(L"Models dir: %s", m_modelsDir.c_str());
 
-    m_store = std::make_unique<CredentialStore>();
-    m_store->SetDataDir(m_dataDir);
-    if (!m_store->UpgradeLegacyPasswords()) return false;
-    // Retry accepted withdrawals before exposing authentication. Cleanup failure
-    // keeps the durable account deny list; a corrupt/unreadable list fails load.
-    m_store->RetryPendingWithdrawals();
-    if (!m_store->LoadDatabase()) {
-        FACELOGIN_ERROR(L"Failed to load credential database");
-        return false;
-    }
-    FACELOGIN_INFO(L"Loaded %zu registered user(s)", m_store->GetUserCount());
-    m_store->ReleasePlaintext();
-
-    // Progressive template learning (docs/work/in-progress/progressive-learning-v2.md §3).
-    // The learner thread owns all post-auth EMA work; the hooks below
-    // serialize CredentialStore access under m_storeLock (single writer).
-    InitializeCriticalSection(&m_storeLock);
-    m_storeLockReady = true;
-    StartTemplateLearner();
+    m_repository = std::make_unique<CredentialRepository>(m_dataDir);
+    if (!m_repository->Initialize(m_config)) return false;
 
     m_pipeServer = std::make_unique<PipeServer>();
 
@@ -478,14 +294,7 @@ void FaceService::Run() {
 
     while (m_running) {
         if (GetTickCount64() >= nextWithdrawalRetry) {
-            if (m_store->HasPendingWithdrawals()) {
-                m_learner.reset();
-                EnterCriticalSection(&m_storeLock);
-                m_store->RetryPendingWithdrawals();
-                m_store->ReleasePlaintext();
-                LeaveCriticalSection(&m_storeLock);
-                StartTemplateLearner();
-            }
+            m_repository->RetryWithdrawals();
             nextWithdrawalRetry = GetTickCount64() + 30000;
         }
         if (!m_pipeServer->WaitForClient(30000)) {
@@ -510,14 +319,8 @@ void FaceService::Run() {
             std::wstring callerSid;
             if (m_pipeServer->IsClientPrivileged() && DpapiUtil::IsSystemContext() &&
                 m_pipeServer->GetClientSid(callerSid) && enrollment::DecodeRequest(request, operation)) {
-                m_learner.reset();
-                EnterCriticalSection(&m_storeLock);
-                const bool ok = enrollment::Execute(*m_store, callerSid, operation, snapshot);
-                if (!ok) m_store->LoadDatabase(); // discard an uncommitted in-memory edit
-                m_store->ReleasePlaintext();
-                LeaveCriticalSection(&m_storeLock);
+                const bool ok = m_repository->Execute(callerSid, operation, snapshot);
                 if (ok && !enrollment::EncodeSnapshot(snapshot, response)) response = enrollment::kError;
-                StartTemplateLearner();
             }
             SecureClearWString(request);
             SendControlResponse(response);
@@ -554,12 +357,7 @@ void FaceService::Run() {
             if (m_pipeServer->IsClientPrivileged() && DpapiUtil::IsSystemContext() &&
                 m_pipeServer->GetClientSid(callerSid) &&
                 ipc::ParseWithdrawConsent(request, sid) && sid == callerSid) {
-                m_learner.reset();
-                EnterCriticalSection(&m_storeLock);
-                deleted = m_store->WithdrawPersistedAccount(sid);
-                m_store->ReleasePlaintext();
-                LeaveCriticalSection(&m_storeLock);
-                StartTemplateLearner();
+                deleted = m_repository->Withdraw(sid);
             }
             SendControlResponse(deleted ? ipc::MSG_WITHDRAW_CONSENT_OK : ipc::MSG_WITHDRAW_CONSENT_ERROR);
             m_pipeServer->Disconnect();
@@ -571,14 +369,7 @@ void FaceService::Run() {
             bool deleted = false;
             if (m_pipeServer->IsClientPrivileged() &&
                 ipc::ParseDeleteEnrollment(request, sid, faceId)) {
-                // Join before deletion so queued/in-flight samples and historical
-                // embeddings cannot survive withdrawal or a later re-enrollment.
-                m_learner.reset();
-                EnterCriticalSection(&m_storeLock);
-                deleted = m_store->DeletePersistedFace(sid, faceId);
-                m_store->ReleasePlaintext();
-                LeaveCriticalSection(&m_storeLock);
-                StartTemplateLearner();
+                deleted = m_repository->Delete(sid, faceId);
             }
             SendControlResponse(deleted ? ipc::MSG_DELETE_ENROLLMENT_OK
                                         : ipc::MSG_DELETE_ENROLLMENT_ERROR);
@@ -591,18 +382,7 @@ void FaceService::Run() {
             // leave the service with an empty database while logging "reloaded",
             // causing every subsequent auth to fail as "no registered users"
             // until the service is restarted. Surface the failure instead.
-            bool reloaded = false;
-            {
-                EnterCriticalSection(&m_storeLock);
-                reloaded = m_store->LoadDatabase();
-                m_store->ReleasePlaintext();
-                LeaveCriticalSection(&m_storeLock);
-            }
-            // Enrollment changed the templates: every era window describes
-            // a gone era — reset (adaptive-gate era boundary,
-            // docs/work/in-progress/progressive-learning-v2.md red line 1). Pacing and α
-            // decay survive; only the windows clear.
-            if (m_learner) m_learner->ResetEraWindows();
+            const bool reloaded = m_repository->Reload();
             if (reloaded) {
                 if (!SendControlResponse(ipc::MSG_RELOAD_OK)) {
                     FACELOGIN_WARN(L"RELOAD_DB: control response delivery failed");
@@ -621,7 +401,7 @@ void FaceService::Run() {
         else if (request == ipc::MSG_CONFIG_RELOAD) {
             AppConfig reloadedConfig = LoadConfig(m_dataDir);
             m_config = std::move(reloadedConfig);
-            StartTemplateLearner();
+            m_repository->ConfigureLearning(m_config);
 
             const bool modelStateOk = m_residency.ReloadConfig(m_config);
 
@@ -640,7 +420,7 @@ void FaceService::Run() {
             // view. In-memory snapshot + era windows; both are owned by this
             // (public-pipe) thread, so no extra locking is needed beyond the
             // learner's own status critical section.
-            if (!SendControlResponse(BuildLearningStatusJson())) {
+            if (!SendControlResponse(m_repository->BuildLearningStatusJson())) {
                 FACELOGIN_WARN(L"LEARNING_STATUS: response delivery failed");
             }
             m_pipeServer->Disconnect();
@@ -667,11 +447,7 @@ void FaceService::Stop() {
     if (m_pipeServer) {
         m_pipeServer->RequestShutdown();
     }
-    // Stop the learner before the store goes away: it flushes any pending
-    // template updates. Enqueue is a no-op once stopped, so an in-flight
-    // pipe round simply drops its sample; store access stays serialized by
-    // m_storeLock either way.
-    if (m_learner) m_learner->Stop();
+    if (m_repository) m_repository->StopLearning();
     m_residency.Stop();
     if (m_pipeServer) {
         m_pipeServer->Close();
@@ -690,6 +466,7 @@ void FaceService::RequestStop() {
 // ============================================================================
 
 BindingDecision FaceService::VerifyIdentityBinding(
+    CredentialRepository::Round& templates,
     const std::vector<float>& embedding, unsigned int bindingIndex,
     float preNorm, float yawDeg, float pitchDeg,
     unsigned int expectedBindings,
@@ -697,15 +474,7 @@ BindingDecision FaceService::VerifyIdentityBinding(
     std::wstring& initialSid, float* identityMissDistance,
     LearningSample* roundBest) const {
     float bestDistance = -1.0f;
-    std::optional<CredentialStore::IdentityMatch> identity;
-    {
-        // The learner thread mutates templates concurrently; every store
-        // access shares this lock (single-writer, shared-read).
-        EnterCriticalSection(&m_storeLock);
-        identity = m_store->FindBestIdentity(embedding.data(), embedding.size(),
-                                             m_config.match_threshold, &bestDistance);
-        LeaveCriticalSection(&m_storeLock);
-    }
+    auto identity = templates.Match(embedding, m_config.match_threshold, bestDistance);
     if (!identity) {
         // Track the closest miss of the round for the failure log: "0.81
         // against 0.80" (marginal capture conditions) is a different problem
@@ -734,15 +503,7 @@ BindingDecision FaceService::VerifyIdentityBinding(
         roundBest->faceMargin = (identity->secondFaceDistance >= 0.0f)
             ? (identity->secondFaceDistance - identity->distance)
             : 1e9f;
-        // Per-face pose/distance table for the learner's yaw-based target
-        // selection. Store read — shares the store lock like every other
-        // access (the learner thread may be committing concurrently).
-        {
-            EnterCriticalSection(&m_storeLock);
-            roundBest->accountFaces = m_store->GetAccountFaceDistances(
-                identity->sid, embedding.data(), embedding.size());
-            LeaveCriticalSection(&m_storeLock);
-        }
+        roundBest->accountFaces = templates.Distances(identity->sid, embedding);
     }
 
     if (bindingIndex == 0) {
@@ -823,7 +584,7 @@ bool FaceService::SendAuthErrorMessage(const std::wstring& message) {
 
 bool FaceService::ProcessAuthRequest() {
     const auto authDeadline = ipc::MakeAuthDeadline();
-    AuthTemplateLease templates(*m_store, m_storeLock);
+    CredentialRepository::Round templates(*m_repository);
     if (ipc::RemainingAuthTimeMs(authDeadline) == 0) {
         SendTerminalMessage(ipc::MSG_AUTH_TIMEOUT);
         return false;
@@ -833,7 +594,7 @@ bool FaceService::ProcessAuthRequest() {
         SendAuthErrorMessage(L"账户凭据不可用，请使用密码登录");
         return false;
     }
-    if (m_store->GetUserCount() == 0) {
+    if (templates.Count() == 0) {
         FACELOGIN_WARN(L"No registered users");
         SendAuthErrorMessage(L"没有注册用户");
         return false;
@@ -879,12 +640,12 @@ bool FaceService::ProcessAuthRequest() {
             callbacks.isCancelled = [this]() {
                 return !m_running || m_pipeServer->IsClientDisconnected();
             };
-            callbacks.verifyBinding = [this, &lockedIdentity, &initialSid,
+            callbacks.verifyBinding = [this, &templates, &lockedIdentity, &initialSid,
                                        &identityMissDistance, &roundBest,
                                        expectedBindings](
                 const std::vector<float>& embedding, unsigned int bindingIndex,
                 float preNorm, float yawDeg, float pitchDeg) {
-                return VerifyIdentityBinding(embedding, bindingIndex, preNorm,
+                return VerifyIdentityBinding(templates, embedding, bindingIndex, preNorm,
                                              yawDeg, pitchDeg, expectedBindings,
                                              lockedIdentity, initialSid,
                                              &identityMissDistance, &roundBest);
@@ -938,13 +699,7 @@ bool FaceService::ProcessAuthRequest() {
         return false;
     }
 
-    std::optional<CredentialStore::MatchResult> credential;
-    {
-        EnterCriticalSection(&m_storeLock);
-        credential = m_store->LoadCredentialForSid(lockedIdentity->sid,
-                                                    lockedIdentity->distance);
-        LeaveCriticalSection(&m_storeLock);
-    }
+    auto credential = templates.Credential(*lockedIdentity);
     if (!credential) {
         m_residency.WorkerConsumed(true);
         FACELOGIN_ERROR(L"Authorized identity could not provide a password credential");
@@ -980,7 +735,7 @@ bool FaceService::ProcessAuthRequest() {
 
     // Learning candidate: a memory-only push; the learner thread waits out
     // the post-unlock busy window before any work (template_learner.h).
-    SubmitLearningCandidate(roundBest);
+    m_repository->SubmitLearningCandidate(roundBest);
 
     // The worker self-terminated when it sent AuthSucceeded; reclaim its Job
     // only now. CompleteTerminal used to run inside Authenticate(), placing

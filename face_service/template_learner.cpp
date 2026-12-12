@@ -96,15 +96,7 @@ void TemplateLearner::Stop() {
     if (m_stopped.exchange(true, std::memory_order_acq_rel)) return;
     if (m_wake) SetEvent(m_wake);
     if (m_thread.joinable()) m_thread.join();
-    bool dirty = false;
-    EnterCriticalSection(&m_cs);
-    dirty = m_dirty;
-    m_dirty = false;
-    LeaveCriticalSection(&m_cs);
-    if (dirty) {
-        m_hooks.flush();
-        FACELOGIN_INFO(L"Template learner: pending updates flushed on stop");
-    }
+
 }
 
 std::vector<float> TemplateLearner::BlendEMA(const std::vector<float>& tmpl,
@@ -363,8 +355,6 @@ void TemplateLearner::ApplySample(const LearningSample& sample) {
         st.generations.push_back(std::move(snapshot.embedding));
         while (st.generations.size() > 3) st.generations.pop_front();
         const size_t gen = st.generations.size();
-        m_dirty = true;
-        m_lastUpdate = now;
         LeaveCriticalSection(&m_cs);
         FACELOGIN_INFO(L"Template updated: user=%s face#%u(%s) probe_dist=%.3f "
                        L"sel=%s alpha=%.3f probe_norm=%.2f probe_yaw=%.1f "
@@ -450,9 +440,7 @@ void TemplateLearner::Run() {
         WaitForSingleObject(m_wake, 200);
 
         std::optional<LearningSample> toProcess;
-        bool flushDue = false;
         const auto steadyNow = std::chrono::steady_clock::now();
-        const auto sysNow = std::chrono::system_clock::now();
         {
             EnterCriticalSection(&m_cs);
             if (m_pending &&
@@ -461,25 +449,10 @@ void TemplateLearner::Run() {
                 toProcess = std::move(m_pending);
                 m_pending.reset();
             }
-            if (m_dirty &&
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                    sysNow - m_lastUpdate).count() >= kFlushQuietMs) {
-                flushDue = true;
-            }
             LeaveCriticalSection(&m_cs);
         }
 
         if (toProcess) ApplySample(*toProcess);
-        if (flushDue) {
-            bool dirty = false;
-            EnterCriticalSection(&m_cs);
-            dirty = m_dirty;
-            m_dirty = false;
-            LeaveCriticalSection(&m_cs);
-            if (dirty) {
-                m_hooks.flush();
-            }
-        }
     }
 }
 

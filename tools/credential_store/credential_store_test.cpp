@@ -1,4 +1,5 @@
 #include "credential_store.h"
+#include "credential_repository.h"
 
 #include "dpapi_util.h"
 #include "config_util.h"
@@ -574,6 +575,59 @@ void TestAtomicSaveFailure() {
     CleanupTempRoot(root);
 }
 
+void TestRepositoryLifecycle() {
+    using namespace facelogin;
+    const auto root = MakeTempRoot();
+    if (root.empty()) { Check(false, "repository fixture created"); return; }
+    {
+        CredentialStore fixture;
+        fixture.SetDataDir(root);
+        uint32_t id = 0;
+        const std::wstring sid = L"SID-REPOSITORY";
+        Check(fixture.AddFace(L"test", L"", sid, DpapiUtil::Protect(L"synthetic-secret"),
+                              Basis(0), L"front", &id, 0, 0) && fixture.SaveDatabase(),
+              "seed repository database");
+        fixture.ReleasePlaintext();
+        CredentialRepository repo(root);
+        Check(repo.Reload(), "load already-current database with test identity");
+        AppConfig cfg;
+        // Test the dormant path directly. LoadConfig still disables it in production.
+        cfg.ema_learning = true;
+        repo.ConfigureLearning(cfg);
+        LearningSample sample;
+        sample.sid = sid;
+        sample.username = L"test";
+        sample.faceId = id;
+        sample.norm = 25;
+        sample.embedding = Basis(0);
+        sample.embedding[0] = 0.995f;
+        sample.embedding[1] = 0.1f;
+        sample.probeYawDeg = sample.probePitchDeg = 0;
+        {
+            CredentialRepository::Round round(repo);
+            auto match = round.Match(sample.embedding, 1.0f, sample.distance);
+            Check(round.valid && round.Count() == 1 && match && match->sid == sid,
+                  "round restores current encrypted templates");
+            sample.accountFaces = round.Distances(sid, sample.embedding);
+            repo.SubmitLearningCandidate(sample);
+        }
+        enrollment::Snapshot metadata;
+        Check(repo.Execute(sid, {}, metadata) && metadata.faces.size() == 1,
+              "a metadata query between auth and learning preserves pending work");
+        const auto deadline = GetTickCount64() + 6000;
+        while (GetTickCount64() < deadline &&
+               repo.BuildLearningStatusJson().find(L"\"ok\":true") == std::wstring::npos) Sleep(25);
+        Check(fixture.LoadDatabase() && fixture.GetUserCount() == 1 &&
+              fixture.GetUsers()[0].faces[0].embedding[1] > 0,
+              "learner unseals after round exit and persists before resealing");
+        repo.SubmitLearningCandidate(sample);
+        Check(repo.Delete(sid, id) && repo.Reload(), "delete joins pending learner before mutation");
+        CredentialRepository::Round empty(repo);
+        Check(empty.valid && empty.Count() == 0, "queued update cannot restore a deleted face");
+    }
+    CleanupTempRoot(root);
+}
+
 void TestEncryptedTemplateBoundary() {
     const auto root = MakeTempRoot();
     if (root.empty()) { Check(false, "encrypted boundary fixture created"); return; }
@@ -906,6 +960,7 @@ int wmain(int argc, wchar_t** argv) {
             field ^= 0x80000000u;
         }
     }
+    TestRepositoryLifecycle();
     TestEncryptedTemplateBoundary();
     TestDurableWithdrawal();
     TestPrivacyDeletion();

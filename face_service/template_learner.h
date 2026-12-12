@@ -113,10 +113,7 @@ struct LearningFaceStatus {
 //     bursts naturally coalesce (min-distance sample of the burst wins),
 //   - gate checks (distance / norm / interval / enabled) reject the sample
 //     or pass it to BlendEMA,
-//   - commits go through the Hooks so FaceService serializes all
-//     CredentialStore access under its store lock (single-writer rule),
-//   - disk writes are debounced: nothing flushes until kFlushQuietMs of
-//     update silence, and a dirty state at shutdown flushes on Stop().
+//   - commits are persisted by the repository before it clears plaintext.
 //
 // Security invariants (docs §1): the update gate is far below the auth
 // threshold so an impostor that barely passed authentication can never move
@@ -127,7 +124,7 @@ struct LearningFaceStatus {
 // target plus the landing-clarity gate; the store records (observation-only)
 // the account's minimum template-pair distance on every commit; every
 // accepted update keeps the previous embedding in a 3-generation ring and the
-// first flush of a day writes users.dat.bak (see FaceService).
+// first commit of a day writes users.dat.bak (see CredentialRepository).
 //
 // Per-slot state (2026-09-05 revision): the min-interval pacing, the α daily
 // decay counter and the era distance windows are owned by the (sid, faceId)
@@ -159,8 +156,6 @@ public:
         std::function<bool(const LearningSample& sample,
                            const std::vector<float>& blended,
                            float alphaUsed)> commit;
-        // Persist users.dat. Never called on the auth critical path.
-        std::function<void()> flush;
     };
 
     TemplateLearner(LearningConfig config, Hooks hooks);
@@ -188,7 +183,7 @@ public:
                                        float alpha);
 
     static constexpr int kStartDelayMs = 2000;   // post-unlock busy window
-    static constexpr int kFlushQuietMs = 30000;  // update-driven flush debounce
+
     static constexpr size_t kEraWindowRounds = 30;  // era window capacity
     static constexpr size_t kEraMinSamples = 5;     // samples before p20 gates
 
@@ -232,9 +227,6 @@ private:
     };
     std::map<std::pair<std::wstring, uint32_t>, SlotState> m_slots;
     std::map<std::wstring, std::deque<float>> m_accountEra;
-
-    bool m_dirty = false;                                 // guarded by m_cs
-    std::chrono::system_clock::time_point m_lastUpdate{};
 
     // LEARNING_STATUS snapshot state (guarded by m_cs).
     static constexpr size_t kEventHistory = 32;

@@ -83,7 +83,6 @@ struct Harness {
             commits.emplace_back(s.faceId, blended);
             return true;
         };
-        hooks.flush = [] {};
         learner = std::make_unique<TemplateLearner>(cfg, std::move(hooks));
     }
     ~Harness() { learner->Stop(); }

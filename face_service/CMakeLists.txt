@@ -1,7 +1,14 @@
+add_library(facelogin_repository STATIC
+    credential_repository.cpp
+    enrollment_manager.cpp
+    template_learner.cpp
+)
+target_link_libraries(facelogin_repository PUBLIC facelogin_credential_store facelogin_enrollment_protocol)
+target_include_directories(facelogin_repository PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
 add_executable(LockFaceService
     main.cpp
     FaceService.cpp
-    enrollment_manager.cpp
     auth_pipeline.cpp
     auth_frame_preparation.cpp
     auth_frame_stream.cpp
@@ -10,7 +17,6 @@ add_executable(LockFaceService
     auth_worker_client.cpp
     auth_worker_protocol.cpp
     performance_affinity.cpp
-    template_learner.cpp
     pipe_server.cpp
 )
 
@@ -20,8 +26,7 @@ facelogin_add_version_rc(LockFaceService VFT_APP
 target_link_libraries(LockFaceService PRIVATE
     facelogin_camera
     facelogin_inference
-    facelogin_credential_store
-    facelogin_enrollment_protocol
+    facelogin_repository
     advapi32
     ole32
 )

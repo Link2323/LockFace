@@ -7,7 +7,7 @@
 
 #include "../vision/liveness_types.h"
 #include "authentication_residency.h"
-#include "template_learner.h"
+#include "credential_repository.h"
 #include "pipe_server.h"
 #include "../storage/credential_store.h"
 #include "../common/config_util.h"
@@ -60,6 +60,7 @@ private:
     // snapshotted by the caller at round start — log denominators only; the
     // wire-level sequence stays enforced by AuthExchangeValidator.
     BindingDecision VerifyIdentityBinding(
+        CredentialRepository::Round& templates,
         const std::vector<float>& embedding, unsigned int bindingIndex,
         float preNorm, float yawDeg, float pitchDeg,
         unsigned int expectedBindings,
@@ -67,24 +68,6 @@ private:
         std::wstring& initialSid,
         float* identityMissDistance = nullptr,
         LearningSample* roundBest = nullptr) const;
-
-    // Persist template-learning updates. Runs only on the learner thread or
-    // service shutdown: takes the store lock, writes the daily users.dat.bak
-    // on the first flush of a local day, then SaveDatabase().
-    void FlushLearnedTemplates();
-    void StartTemplateLearner();
-
-    // Record the round's distance in the user's rolling window, compute the
-    // era p20 for the adaptive update gate, and hand the sample to the
-    // learner. Public-pipe thread only (called after
-    // AUTH_SUCCESS delivery); RELOAD_DB clears the windows (era reset).
-    void SubmitLearningCandidate(const LearningSample& best);
-
-    // LEARNING_STATUS response body: learner snapshot (events + per-face
-    // counters) merged with the era windows and the active learning config.
-    // Single UTF-16 JSON message, no fragmentation — keep the payload within
-    // the client's read buffer. Public-pipe thread only.
-    std::wstring BuildLearningStatusJson();
 
     // Public-pipe message helpers. STATUS is advisory and needs no ACK;
     // terminal/control responses use explicit bounded acknowledgements before
@@ -106,15 +89,7 @@ private:
 
     // Components
     std::unique_ptr<PipeServer> m_pipeServer;
-    std::unique_ptr<CredentialStore> m_store;
-    // Serializes every m_store access. Historically single-threaded (public
-    // pipe thread only); template learning added a second access path (the
-    // learner thread), so reads and writes now share this lock. Mutable:
-    // VerifyIdentityBinding takes it from a const method.
-    mutable CRITICAL_SECTION m_storeLock{};
-    bool m_storeLockReady = false;
-    std::unique_ptr<TemplateLearner> m_learner;
-    int m_learningBakDay = 0;   // local yyyymmdd of the last users.dat.bak
+    std::unique_ptr<CredentialRepository> m_repository;
 
     // Configuration. Single source of truth: mirror members were removed —
     // readers go through m_config directly (all reads and the CONFIG_RELOAD
