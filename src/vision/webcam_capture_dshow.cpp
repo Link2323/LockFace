@@ -594,8 +594,7 @@ bool WebcamCaptureDS::Preload(const std::wstring& devicePath) {
     return true;
 }
 
-void WebcamCaptureDS::DiscardPreload() {
-    m_pControl.Reset();
+void WebcamCaptureDS::ResetGraphResources() {
     m_pGrabber.Reset();
     m_pNullRenderer.Reset();
     m_pCapture.Reset();
@@ -607,6 +606,11 @@ void WebcamCaptureDS::DiscardPreload() {
     m_preloadValid = false;
     m_directDecoder = false;
     m_directMjpeg = false;
+}
+
+void WebcamCaptureDS::DiscardPreload() {
+    m_pControl.Reset();
+    ResetGraphResources();
 }
 
 bool WebcamCaptureDS::Initialize(int preferredWidth, int preferredHeight,
@@ -820,17 +824,7 @@ void WebcamCaptureDS::Shutdown() {
     if (m_pGrabber) {
         m_pGrabber->SetCallback(nullptr, 1);
     }
-    m_pGrabber.Reset();
-    m_pNullRenderer.Reset();
-    m_pCapture.Reset();
-    m_pDecoder.Reset();
-    m_pMjpegDecoder.Reset();
-    m_pGraph.Reset();
-    m_pMoniker.Reset();
-    m_preloadDevicePath.clear();
-    m_preloadValid = false;
-    m_directDecoder = false;
-    m_directMjpeg = false;
+    ResetGraphResources();
 
     ShutdownCOM();
 

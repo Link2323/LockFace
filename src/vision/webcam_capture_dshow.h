@@ -173,6 +173,7 @@ private:
     bool ConnectCapture(IPin* pCaptureOut, IPin* pGrabberIn, const GUID& captureSubtype);
     // Release every COM interface and the held moniker. Keeps the thread's
     // COM reference; callers that own their COM init pair it separately.
+    void ResetGraphResources();
     void DiscardPreload();
 
     // Graph interfaces are owning references (WRL ComPtr — no manual
