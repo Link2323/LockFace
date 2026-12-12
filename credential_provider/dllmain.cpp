@@ -172,10 +172,11 @@ STDAPI DllRegisterServer() {
                                   KEY_WRITE, nullptr, &hKey, &disp);
     if (result != ERROR_SUCCESS) return HRESULT_FROM_WIN32(result);
 
-    RegSetValueExW(hKey, nullptr, 0, REG_SZ,
+    result = RegSetValueExW(hKey, nullptr, 0, REG_SZ,
                    reinterpret_cast<const BYTE*>(PROVIDER_NAME),
                    static_cast<DWORD>((wcslen(PROVIDER_NAME) + 1) * sizeof(wchar_t)));
     RegCloseKey(hKey);
+    if (result != ERROR_SUCCESS) return HRESULT_FROM_WIN32(result);
 
     // CLSID\{GUID}\InprocServer32
     wchar_t inprocKey[MAX_PATH];
@@ -188,19 +189,30 @@ STDAPI DllRegisterServer() {
 
     // Get the full path to our DLL
     wchar_t dllPath[MAX_PATH] = {};
-    GetModuleFileNameW(g_hModule, dllPath, MAX_PATH);
+    const DWORD length = GetModuleFileNameW(g_hModule, dllPath, MAX_PATH);
+    if (!length || length >= MAX_PATH) {
+        const DWORD error = length ? ERROR_INSUFFICIENT_BUFFER : GetLastError();
+        RegCloseKey(hKey);
+        return HRESULT_FROM_WIN32(error ? error : ERROR_INVALID_NAME);
+    }
 
-    RegSetValueExW(hKey, nullptr, 0, REG_SZ,
+    result = RegSetValueExW(hKey, nullptr, 0, REG_SZ,
                    reinterpret_cast<const BYTE*>(dllPath),
                    static_cast<DWORD>((wcslen(dllPath) + 1) * sizeof(wchar_t)));
 
+    if (result != ERROR_SUCCESS) {
+        RegCloseKey(hKey);
+        return HRESULT_FROM_WIN32(result);
+    }
+
     // ThreadingModel
     static const wchar_t threadingModel[] = L"Apartment";
-    RegSetValueExW(hKey, L"ThreadingModel", 0, REG_SZ,
+    result = RegSetValueExW(hKey, L"ThreadingModel", 0, REG_SZ,
                    reinterpret_cast<const BYTE*>(threadingModel),
                    sizeof(threadingModel));
 
     RegCloseKey(hKey);
+    if (result != ERROR_SUCCESS) return HRESULT_FROM_WIN32(result);
 
     // Register under HKLM\...\Credential Providers\{GUID}
     wchar_t cpKey[MAX_PATH];
@@ -213,13 +225,14 @@ STDAPI DllRegisterServer() {
                              KEY_WRITE, nullptr, &hKey, &disp);
     if (result != ERROR_SUCCESS) return HRESULT_FROM_WIN32(result);
 
-    RegSetValueExW(hKey, nullptr, 0, REG_SZ,
+    result = RegSetValueExW(hKey, nullptr, 0, REG_SZ,
                    reinterpret_cast<const BYTE*>(PROVIDER_NAME),
                    static_cast<DWORD>((wcslen(PROVIDER_NAME) + 1) * sizeof(wchar_t)));
 
     // Don't set Disabled=0 by default — absence of key = enabled
 
     RegCloseKey(hKey);
+    if (result != ERROR_SUCCESS) return HRESULT_FROM_WIN32(result);
 
     FACELOGIN_INFO(L"Credential provider registered successfully");
     FACELOGIN_INFO(L"  CLSID: %s", CLSID_STRING);
