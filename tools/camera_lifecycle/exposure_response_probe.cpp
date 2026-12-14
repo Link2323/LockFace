@@ -2,6 +2,8 @@
 // Does not save images or modify camera_tune.state. Restores values AND modes.
 #include "webcam_capture_dshow.h"
 #include "exposure_warmup.h"
+#include "camera_motion.h"
+#include "camera_profile.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -37,15 +39,37 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     const bool compareAuto = argc == 3 && std::wstring(argv[1]) == L"--compare-auto";
-    if (argc != 3 || (!compareAuto && std::wstring(argv[1]) != L"--camera-index")) {
-        std::fprintf(stderr, "Usage: ExposureResponseProbe --list | --camera-index N | --compare-auto N\n");
+    const bool motion = argc == 3 && std::wstring(argv[1]) == L"--motion";
+    const bool modes = argc == 3 && std::wstring(argv[1]) == L"--modes";
+    if (argc != 3 || (!modes && !motion && !compareAuto && std::wstring(argv[1]) != L"--camera-index")) {
+        std::fprintf(stderr, "Usage: ExposureResponseProbe --list | --camera-index N | --compare-auto N | --motion NAME | --modes NAME\n");
         return 2;
     }
     wchar_t* end = nullptr;
-    const long index = std::wcstol(argv[2], &end, 10);
+    long index = std::wcstol(argv[2], &end, 10);
+    if (motion || modes) {
+        index = -1;
+        for (size_t i = 0; i < cameras.size(); ++i) {
+            if (cameras[i].friendlyName != argv[2]) continue;
+            if (index >= 0 || cameras[i].devicePath.empty()) return 2;
+            index = static_cast<long>(i);
+        }
+        end = argv[2] + std::wcslen(argv[2]);
+    }
     if (!argv[2][0] || *end || index < 0 || static_cast<size_t>(index) >= cameras.size()) return 2;
+    if (modes) {
+        for (int w : {1280,640}) {
+            WebcamCaptureDS test;
+            if (!test.Initialize(w,w==640 ? 480 : 720,cameras[index].devicePath)) return 1;
+            std::fprintf(stderr,"Mode=%ls key=%d\n",test.CaptureMode().c_str(),
+                         !CameraRecordBase(test,L".").empty());
+        }
+        return 0;
+    }
     WebcamCaptureDS camera;
     if (!camera.Initialize(640, 480, cameras[index].devicePath)) return 1;
+    std::fprintf(stderr, "Mode=%ls cache key available=%d\n", camera.CaptureMode().c_str(),
+                 !CameraRecordBase(camera,L".").empty());
     RestoreControls restore{camera};
     restore.haveExposure = camera.GetExposure(&restore.exposure, &restore.exposureManual);
     restore.haveGain = camera.GetGain(&restore.gain, &restore.gainManual);
@@ -83,6 +107,23 @@ int wmain(int argc, wchar_t** argv) {
         }
         return samples >= 3;
     };
+    if (motion) {
+        if (emin > -4 || emax < -3 || estep != 1) return 1;
+        for (long v = -4; v <= std::min(-2L, emax); ++v) {
+            if (!camera.SetExposure(v) || !sample("settle", v, 650)) return 1;
+            CameraMotion stats;
+            const auto start = Clock::now();
+            while (Clock::now()-start < std::chrono::seconds(3)) {
+                FrameImage frame;
+                if (camera.GrabFrame(frame, &lastSeq, lastSeq)) {
+                    stats.Add(frame, frame.nc()/4, frame.nr()/4, frame.nc()/2, frame.nr()/2);
+                } else std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            std::fprintf(stderr,"Exposure %ld frames=%d changed=%d sharpness=%.3f\n",
+                         v, stats.frames, stats.updates, stats.Quality());
+        }
+        return restore.Restore() ? 0 : 1;
+    }
     if (compareAuto) {
         if (!camera.SetExposure(restore.exposure) || !sample("manual", 0, 2500) ||
             !camera.SetExposure(restore.exposure, false) || !sample("auto", 0, 5000)) return 1;
