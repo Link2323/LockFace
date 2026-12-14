@@ -5,6 +5,7 @@ target_include_directories(facelogin_tune_state PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 # Shared by service, enrollment and diagnostics. Keep capture independent of
 # ONNX Runtime so camera-only tools do not acquire inference dependencies.
 add_library(facelogin_camera STATIC
+    camera_profile.cpp
     webcam_capture_dshow.cpp
     webcam_capture_dshow.h
     camera_types.h
@@ -13,7 +14,7 @@ add_library(facelogin_camera STATIC
 target_include_directories(facelogin_camera PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(facelogin_camera
     PUBLIC facelogin_common
-    PRIVATE strmiids ole32 oleaut32
+    PRIVATE cfgmgr32 strmiids ole32 oleaut32
 )
 
 add_library(facelogin_inference STATIC

@@ -90,7 +90,9 @@ STDMETHODIMP WebcamCaptureDS::GrabberCB::SampleCB(double, IMediaSample*) {
 }
 
 STDMETHODIMP WebcamCaptureDS::GrabberCB::BufferCB(double, BYTE* buffer, long len) {
-    if (!buffer || len <= 0)
+    // A failed SetFormat may leave the graph at its default resolution.
+    // Never count a truncated RGB24 sample as a fresh frame.
+    if (!buffer || len <= 0 || len < ((m_parent->m_width*3LL+3)&~3LL)*m_parent->m_height)
         return S_OK;
 
     EnterCriticalSection(&m_parent->m_frameCs);
@@ -107,6 +109,7 @@ STDMETHODIMP WebcamCaptureDS::GrabberCB::BufferCB(double, BYTE* buffer, long len
 
     memcpy(m_parent->m_frameBuffer, buffer, len);
     m_parent->m_frameReady = true;
+    m_parent->m_receivedAt = std::chrono::steady_clock::now();
     ++m_parent->m_frameSeq;
 
     LeaveCriticalSection(&m_parent->m_frameCs);
@@ -166,7 +169,7 @@ bool WebcamCaptureDS::FindMoniker(const std::wstring& devicePath,
     ComPtr<IMoniker> match;
     std::wstring matchName;
     ComPtr<IMoniker> first;
-    std::wstring firstName;
+    std::wstring firstName, firstPath;
     ComPtr<IMoniker> moniker;
     ULONG fetched = 0;
     while (enumMoniker->Next(1, moniker.ReleaseAndGetAddressOf(), &fetched) == S_OK &&
@@ -180,7 +183,7 @@ bool WebcamCaptureDS::FindMoniker(const std::wstring& devicePath,
                 friendly = var.bstrVal;
             }
             VariantClear(&var);
-            if (!devicePath.empty()) {
+            {
                 if (SUCCEEDED(bag->Read(L"DevicePath", &var, nullptr)) && var.vt == VT_BSTR) {
                     dsPath = var.bstrVal;
                 }
@@ -190,6 +193,7 @@ bool WebcamCaptureDS::FindMoniker(const std::wstring& devicePath,
         if (!first) {
             first = moniker;
             firstName = friendly;
+            firstPath = dsPath;
         }
         if (!devicePath.empty() && !match && dsPath == devicePath) {
             match = moniker;
@@ -199,10 +203,12 @@ bool WebcamCaptureDS::FindMoniker(const std::wstring& devicePath,
     }
 
     if (match) {
+        m_devicePath = devicePath;
         chosen = std::move(match);
         FACELOGIN_INFO(L"DS: using configured camera (matched DevicePath, \"%s\")",
                        matchName.c_str());
     } else if (first && devicePath.empty()) {
+        m_devicePath = firstPath;
         chosen = std::move(first);
         FACELOGIN_INFO(L"DS: no camera configured — using first device (\"%s\")",
                        firstName.c_str());
@@ -553,6 +559,24 @@ bool WebcamCaptureDS::AttachCapture(IBaseFilter* pCapture, int width, int height
             return false;
         }
 
+        // The source pin has negotiated its native format now. The grabber
+        // downstream sees decoded RGB24 and cannot identify that mode.
+        m_captureMode.clear();
+        AM_MEDIA_TYPE actual{};
+        if (SUCCEEDED(captureOut->ConnectionMediaType(&actual))) {
+            if (actual.formattype == FORMAT_VideoInfo && actual.pbFormat &&
+                actual.cbFormat >= sizeof(VIDEOINFOHEADER)) {
+                const auto& v = *reinterpret_cast<const VIDEOINFOHEADER*>(actual.pbFormat);
+                wchar_t subtype[40]{};
+                if (v.AvgTimePerFrame > 0 && StringFromGUID2(actual.subtype, subtype, 40)) {
+                    m_captureMode = std::to_wstring(v.bmiHeader.biWidth) + L"x" +
+                        std::to_wstring(v.bmiHeader.biHeight) + subtype +
+                        std::to_wstring(v.AvgTimePerFrame);
+                }
+            }
+            FreeMediaType(actual);
+        }
+
         // Connect grabber → null renderer
         hr = m_pGraph->Connect(grabberOut.Get(), nullIn.Get());
         if (FAILED(hr)) {
@@ -560,6 +584,23 @@ bool WebcamCaptureDS::AttachCapture(IBaseFilter* pCapture, int width, int height
             return false;
         }
 
+        AM_MEDIA_TYPE decoded{};
+        if (FAILED(m_pGrabber->GetConnectedMediaType(&decoded))) return false;
+        const auto* video = decoded.formattype == FORMAT_VideoInfo &&
+            decoded.cbFormat >= sizeof(VIDEOINFOHEADER) ?
+            reinterpret_cast<const VIDEOINFOHEADER*>(decoded.pbFormat) : nullptr;
+        bool valid = video && decoded.subtype == MEDIASUBTYPE_RGB24 &&
+            video->bmiHeader.biWidth > 0 && video->bmiHeader.biWidth <= 16384 &&
+            video->bmiHeader.biHeight > 0 && video->bmiHeader.biHeight <= 16384;
+        if (valid) {
+            m_width = video->bmiHeader.biWidth;
+            m_height = video->bmiHeader.biHeight;
+        }
+        FreeMediaType(decoded);
+        if (!valid) {
+            FACELOGIN_ERROR(L"DS: invalid decoded camera format");
+            return false;
+        }
         FACELOGIN_DEBUG(L"DS: graph connected capture→grabber→null");
     }
 
@@ -700,6 +741,14 @@ void WebcamCaptureDS::Pause() {
     }
 }
 
+long long WebcamCaptureDS::SourceAgeMs() {
+    using namespace std::chrono;
+    EnterCriticalSection(&m_frameCs);
+    const auto age = m_frameReady ? duration_cast<milliseconds>(steady_clock::now()-m_receivedAt).count() : -1;
+    LeaveCriticalSection(&m_frameCs);
+    return age;
+}
+
 bool WebcamCaptureDS::GrabFrame(FrameImage& outFrame, unsigned long long* frameSequence,
                                 unsigned long long afterSequence) {
     if (!m_initialized) return false;
@@ -712,7 +761,7 @@ bool WebcamCaptureDS::GrabFrame(FrameImage& outFrame, unsigned long long* frameS
         return false;
     }
 
-    long stride = m_width * 3;
+    long stride = (m_width * 3 + 3) & ~3;
     outFrame.set_size(m_height, m_width);
 
     // DirectShow RGB24 is bottom-up (biHeight > 0 in VIDEOINFOHEADER
@@ -819,7 +868,95 @@ bool WebcamCaptureDS::SetExposure(long value, bool manual) {
                                          : CameraControl_Flags_Auto));
 }
 
+namespace {
+long ProcAmpProperty(AutoLightControl control) {
+    if (control == AutoLightControl::Gain) return VideoProcAmp_Gain;
+    return control == AutoLightControl::Backlight ?
+        VideoProcAmp_BacklightCompensation : VideoProcAmp_Brightness;
+}
+}
+
+bool WebcamCaptureDS::ReadAutoLight(AutoLightControl control, ControlRange& range, long& value) {
+    if (!m_pCapture || (control != AutoLightControl::Brightness &&
+        control != AutoLightControl::Backlight && control != AutoLightControl::Gain)) return false;
+    ComPtr<IAMVideoProcAmp> proc;
+    long def{}, caps{}, mode{};
+    const auto id = ProcAmpProperty(control);
+    return SUCCEEDED(m_pCapture.As(&proc)) &&
+        SUCCEEDED(proc->GetRange(id,&range.low,&range.high,&range.step,&def,&caps)) &&
+        (caps & VideoProcAmp_Flags_Manual) &&
+        SUCCEEDED(proc->Get(id,&value,&mode)) && mode == VideoProcAmp_Flags_Manual &&
+        range.Contains(value);
+}
+
+bool WebcamCaptureDS::ChangeAutoLight(const AutoLightSetting& s, bool enable) {
+    if (!enable) return m_borrowedLight.Enabled() && RestoreAutoLight();
+    if (m_borrowedLight.Enabled()) return false;
+    ComPtr<IAMVideoProcAmp> proc;
+    if (!m_pCapture || FAILED(m_pCapture.As(&proc))) return false;
+    auto apply = [&](AutoLightControl c, ControlRange expected, long base, long target) {
+        ControlRange range;
+        long value{}, exposure{};
+        bool manual{};
+        return GetExposure(&exposure,&manual) && int(manual) == s.manual &&
+            ReadAutoLight(c,range,value) && range == expected && value == base &&
+            range.Contains(target) && target > base &&
+            SUCCEEDED(proc->Set(ProcAmpProperty(c),target,VideoProcAmp_Flags_Manual));
+    };
+    const bool pair = s.control == AutoLightControl::Combined;
+    const auto first = pair ? AutoLightControl::Backlight : s.control;
+    if (!apply(first,s.range,s.baseline,s.target)) return false;
+    m_borrowedLight = s;
+    m_borrowedLight.control = first;
+    if (pair) {
+        if (!apply(AutoLightControl::Brightness,s.secondRange,s.secondBaseline,s.secondTarget)) {
+            RestoreAutoLight();
+            return false;
+        }
+        m_borrowedLight.control = s.control;
+    }
+    long exposure{};
+    bool manual{};
+    if (GetExposure(&exposure,&manual) && int(manual) == s.manual && CheckLight(s,true)) return true;
+    RestoreAutoLight();
+    return false;
+}
+
+bool WebcamCaptureDS::CheckLight(const AutoLightSetting& s, bool enabled) {
+    auto check = [&](AutoLightControl c, ControlRange r, long expected) {
+        ControlRange range;
+        long v{};
+        return ReadAutoLight(c,range,v) && r == range && v == expected;
+    };
+    const bool pair = s.control == AutoLightControl::Combined;
+    return check(pair ? AutoLightControl::Backlight : s.control,s.range,enabled ? s.target : s.baseline) &&
+        (!pair || check(AutoLightControl::Brightness,s.secondRange,enabled ? s.secondTarget : s.secondBaseline));
+}
+
+bool WebcamCaptureDS::RestoreAutoLight() {
+    if (!m_borrowedLight.Enabled()) return true;
+    const auto s = m_borrowedLight;
+    ComPtr<IAMVideoProcAmp> proc;
+    if (!m_pCapture || FAILED(m_pCapture.As(&proc))) return false;
+    auto restore = [&](AutoLightControl c, ControlRange expected, long base, long target) {
+        ControlRange range;
+        long value{};
+        if (!ReadAutoLight(c,range,value) || range != expected) return false;
+        // Leave changes made by another camera application alone.
+        return value != target || (SUCCEEDED(proc->Set(ProcAmpProperty(c),base,VideoProcAmp_Flags_Manual)) &&
+            ReadAutoLight(c,range,value) && value == base);
+    };
+    const bool pair = s.control == AutoLightControl::Combined;
+    const bool second = !pair || restore(AutoLightControl::Brightness,s.secondRange,s.secondBaseline,s.secondTarget);
+    if (!restore(pair ? AutoLightControl::Backlight : s.control,s.range,s.baseline,s.target) || !second)
+        return false;
+    m_borrowedLight = {};
+    return true;
+}
+
 void WebcamCaptureDS::Shutdown() {
+    if (!RestoreAutoLight()) FACELOGIN_ERROR(L"Failed to restore camera light control");
+    m_borrowedLight = {};
     // Stop streaming first so BufferCB stops firing
     if (m_pControl) {
         m_pControl->Stop();

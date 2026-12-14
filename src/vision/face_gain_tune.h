@@ -4,6 +4,7 @@
 #include "../common/logger.h"
 #include "onnx_models.h"
 #include "tune_state.h"
+#include "camera_profile.h"
 
 #include <algorithm>
 #include <chrono>
@@ -133,6 +134,12 @@ struct GainTuneConfig {
     // knob target to the next process, or the replay re-writes the old combo
     // and the same climb repeats every round (2026-10-16 09:24–09:25).
     TuneWriteTracker* writes = nullptr;
+    std::function<void(MeasuredControl,bool)> responseObserved;
+    bool calibrated = false;
+    bool backlit = false;
+    // The enrollment preview can retain a temporary light setting without
+    // certifying it as stable or using it to learn a new sensor state.
+    bool previewLight = false;
 };
 
 // Driver-facing exposure/gain controls, injected by each host (auth worker /
@@ -148,7 +155,38 @@ struct SensorKnobs {
     std::function<bool(long value)> gainSet;      // Manual flag
     std::function<bool(bool& manual)> exposureIsManual;
     std::function<bool(long value)> exposureSetAuto;
+    std::optional<CameraProfile> profile;
+    std::function<bool(const AutoLightSetting&,bool)> changeAutoLight;
+    bool preferAuto = false;
+    bool manualFallback = false;
+    bool exposureFirst = false;
+    long calibratedCap = LONG_MAX;
+    std::function<void(MeasuredControl,bool)> responseObserved;
 };
+
+inline void ApplyProfile(SensorKnobs& knobs, const CameraProfile& p,
+                         std::function<bool(const AutoLightSetting&,bool)> changeLight = {}) {
+    if (!p.Active()) return;
+    knobs.preferAuto = p.PreferAuto();
+    knobs.profile = p;
+    if (p.HasLight(false) || p.HasLight(true)) knobs.changeAutoLight = std::move(changeLight);
+    const bool exposure = p.Available(MeasuredControl::Exposure);
+    knobs.manualFallback = exposure || p.Available(MeasuredControl::Gain) || p.HasLight(true);
+    knobs.calibratedCap = exposure ? p.cap : -4;
+    knobs.exposureFirst = exposure && (p.cap > -4 || !p.Available(MeasuredControl::Gain));
+    if (p.gain == Response::Ineffective || p.gain == Response::Unsupported || p.deviations[1] >= 3)
+        knobs.gainSet = {};
+    if (p.exposure == Response::Ineffective || p.deviations[0] >= 3)
+        knobs.exposureRange = {};
+}
+
+inline void ConfigureTune(const SensorKnobs& knobs, GainTuneConfig& cfg) {
+    cfg.responseObserved = knobs.responseObserved;
+    if (knobs.calibratedCap != LONG_MAX) {
+        cfg.calibrated = true;
+        cfg.exposureUpCapValue = knobs.calibratedCap;
+    }
+}
 
 // Some integrated cameras expose no gain and their manual exposure range is
 // too short to match the driver's AE/ISP result. Keep AE on those devices.
@@ -163,7 +201,7 @@ inline bool PreferAutoExposureWithoutGain(const SensorKnobs& knobs,
     const bool usableGain = knobs.gainRange && knobs.gainGet && knobs.gainSet &&
         knobs.gainRange(mn, mx, st) && knobs.gainGet(gain) &&
         mn <= mx && gain >= mn && gain <= mx && st > 0;
-    if (usableGain) return false;
+    if (usableGain || knobs.manualFallback || knobs.preferAuto) return false;
     bool manual = false;
     if (!knobs.exposureIsManual(manual)) return false;
     if (!manual) return true;
@@ -209,6 +247,8 @@ struct TuneWriteTracker {
     // settle windows on an ineffective gain increase before binding.
     bool gainUpUnresponsive = false;
     bool autoRecoveryAttempted = false;
+    unsigned lightMask{};
+    int lightAttempts{};
 };
 
 inline TuneKnobState ReadTuneKnobState(const SensorKnobs& knobs) {
@@ -217,6 +257,10 @@ inline TuneKnobState ReadTuneKnobState(const SensorKnobs& knobs) {
     state.hasGain = knobs.gainGet && knobs.gainGet(state.gain);
     state.hasExposureMode = state.hasExposure && knobs.exposureIsManual &&
         knobs.exposureIsManual(state.exposureManual);
+    // AE gain may be borrowed temporarily. A later replay must never
+    // apply that value as a manual gain measurement.
+    if (knobs.profile && state.hasExposureMode && !state.exposureManual)
+        state.hasGain = false;
     return state;
 }
 
@@ -255,7 +299,11 @@ inline bool ApplyTuneKnobState(const SensorKnobs& knobs, const TuneKnobState& st
     if (st.hasExposure &&
         knobs.exposureRange && knobs.exposureGet &&
         knobs.exposureRange(mn, mx, stp) && knobs.exposureGet(cur)) {
-        const long target = std::clamp(st.exposure, mn, mx);
+        // Limit upward moves only. A driver already at a longer exposure
+        // must not be darkened solely by replaying the same saved value.
+        const long limit = knobs.calibratedCap >= mn ?
+            std::min(mx,std::max(cur,knobs.calibratedCap)) : mx;
+        const long target = std::clamp(st.exposure, mn, limit);
         bool manual = false;
         const bool knownMode = st.hasExposureMode && knobs.exposureIsManual &&
             knobs.exposureIsManual(manual);
@@ -307,6 +355,18 @@ inline ExposureReplay ReplayExposureState(const SensorKnobs& knobs,
                                           const std::wstring& statePath) {
     ExposureReplay replay;
     replay.startedAt = std::chrono::steady_clock::now();
+    // AE is a startup preference. Live out-of-band evidence can still
+    // trigger the normal manual correction before the first counted frame.
+    if (knobs.preferAuto && knobs.exposureIsManual && knobs.exposureGet &&
+        knobs.exposureSetAuto) {
+        bool manual = false;
+        long value = 0;
+        if (knobs.exposureIsManual(manual) && (!manual ||
+            (knobs.exposureGet(value) && (replay.wrote = knobs.exposureSetAuto(value))))) {
+            replay.usingAutoExposure = true;
+            return replay;
+        }
+    }
     replay.usingAutoExposure = PreferAutoExposureWithoutGain(knobs, &replay.wrote);
     TuneKnobState saved;
     if (!replay.usingAutoExposure && !statePath.empty() &&
@@ -334,6 +394,11 @@ inline float FaceBoxLuma(const FrameImage& frame, float x1, float y1,
         }
     }
     return n > 0 ? static_cast<float>(sum / n) : -1.0f;
+}
+
+inline bool BacklitFace(const FrameImage& frame, float face) {
+    return face < 50 && FaceBoxLuma(frame,0,0,static_cast<float>(frame.nc()),
+                                    static_cast<float>(frame.nr())) >= face+35;
 }
 
 inline float FaceBoxLuma(const FrameImage& frame,
@@ -502,6 +567,7 @@ inline bool SettleFace(const std::function<bool(float&)>& measure,
 // and halving exposure together: that assumes an unmeasured gain transfer.
 inline bool CanShortenExposure(float luma, const SensorKnobs& knobs,
                                 const GainTuneConfig& cfg) {
+    if (cfg.calibrated && luma <= cfg.maxFaceLuma) return false;
     bool manual = true;
     if (knobs.exposureIsManual && knobs.exposureIsManual(manual) && !manual) return false;
     long mn = 0, mx = 0, step = 0, cur = 0;
@@ -617,6 +683,9 @@ inline int StepKnob(const KnobTrio& knob,
         // A sample-budget exit is not proof that the write has settled.
         // Do not persist it or stack another knob write on stale readings.
         if (!measurementValid) break;
+        if (cfg.responseObserved && !isCancelled())
+            cfg.responseObserved(knob.adaptiveGain ? MeasuredControl::Gain : MeasuredControl::Exposure,
+                                 (up ? measured-luma : luma-measured) >= cfg.deadKnobRise);
         if (up && knob.adaptiveGain) {
             const float rise = measured - luma;
             gainResponse = rise >= cfg.deadKnobRise
@@ -719,6 +788,78 @@ inline int TuneFaceExposure(float firstLuma,
     if (!std::isfinite(firstLuma) || firstLuma < 0.0f || isCancelled()) return 0;
     bool autoChanged = false;
     if (PreferAutoExposureWithoutGain(knobs, &autoChanged)) return autoChanged ? 1 : 0;
+    TuneWriteTracker local;
+    auto& tracker = cfg.writes ? *cfg.writes : local;
+    int lightSteps = 0;
+    // Return true when the face is ready or no further writes are safe.
+    auto adjustLight = [&](bool manual, float& y) {
+        if (!knobs.changeAutoLight || !knobs.profile) return false;
+        if (y > cfg.maxFaceLuma && !isCancelled() && knobs.changeAutoLight({},false)) {
+            ++lightSteps;
+            float after{};
+            if (!detail::SettleFace(measure,isCancelled,cfg,after,y,-1)) return true;
+            y = after;
+            return y <= cfg.maxFaceLuma;
+        }
+        if (!manual && !knobs.preferAuto && knobs.manualFallback) return false;
+        while (y < cfg.minFaceLuma && tracker.lightAttempts < 2 && !isCancelled()) {
+            const int i = knobs.profile->BestLight(manual,y,cfg.backlit,tracker.lightMask);
+            if (i < 0) break;
+            tracker.lightMask |= 1u << i;
+            ++tracker.lightAttempts;
+            const auto& s = knobs.profile->lights[i];
+            if (!knobs.changeAutoLight(s,true)) continue;
+            ++lightSteps;
+            float after{};
+            int usefulTail = 0, samples = 0;
+            const auto previewMeasure = [&](float& value) {
+                if (!measure(value)) return false;
+                ++samples;
+                usefulTail = value >= cfg.minFaceLuma && value <= cfg.maxFaceLuma && value-y >= 5
+                    ? usefulTail+1 : 0;
+                return true;
+            };
+            const bool stable = cfg.previewLight
+                ? detail::SettleFace(previewMeasure,isCancelled,cfg,after,y,1)
+                : detail::SettleFace(measure,isCancelled,cfg,after,y,1);
+            bool mode{};
+            // A moving face or AE shimmer can prevent the strict plateau
+            // even when every recent sample is well exposed. Only a full
+            // sample window may qualify. Never persist or rate this result.
+            if (!stable && cfg.previewLight && samples == cfg.settleFrames && usefulTail >= 8 &&
+                !isCancelled() && knobs.exposureIsManual(mode) && mode == manual) {
+                FACELOGIN_INFO(L"Preview retained light: %d consecutive in-band samples, baseline %.1f",
+                               usefulTail,y);
+                return true;
+            }
+            const bool valid = stable && !isCancelled() && knobs.exposureIsManual(mode) && mode == manual;
+            const bool effective = valid && after-y >= 5 && after >= cfg.minFaceLuma && after <= cfg.maxFaceLuma;
+            // An accurately predicted small response is useful evidence even
+            // if the scene still needs a stronger correction.
+            if (valid && cfg.responseObserved) {
+                const bool expectedDim = y+s.boosted-s.before < cfg.minFaceLuma;
+                cfg.responseObserved(CameraProfile::LightId(i),effective ||
+                    (expectedDim && after-y >= 5 && after < cfg.minFaceLuma));
+            }
+            if (effective) return true;
+            if (!knobs.changeAutoLight(s,false)) return true;
+            ++lightSteps;
+            float restored{};
+            if (!valid || !detail::SettleFace(measure,isCancelled,cfg,restored,after,-1) ||
+                std::abs(restored-y)>5) return true;
+            y = restored;
+        }
+        return isCancelled();
+    };
+    bool initialManual{};
+    if (knobs.profile && knobs.exposureIsManual && knobs.exposureIsManual(initialManual)) {
+        if (adjustLight(initialManual,firstLuma)) return lightSteps;
+        if (firstLuma < cfg.minFaceLuma && !knobs.manualFallback &&
+            (knobs.profile->HasLight(false) || (!knobs.exposureRange && !knobs.gainSet)))
+            return lightSteps;
+        if (firstLuma >= cfg.minFaceLuma && firstLuma <= cfg.maxFaceLuma && lightSteps)
+            return lightSteps;
+    }
     const bool shorten = detail::CanShortenExposure(firstLuma, knobs, cfg);
     if (firstLuma >= cfg.minFaceLuma && firstLuma <= cfg.maxFaceLuma && !shorten) {
         if (cfg.recovery && cfg.recovery->pending) {
@@ -738,7 +879,7 @@ inline int TuneFaceExposure(float firstLuma,
     float luma = firstLuma;
     wchar_t expText[96] = L"n/a";
     wchar_t gainText[96] = L"n/a";
-    int steps = 0;
+    int steps = lightSteps;
     int gainDeadSteps = up && cfg.writes && cfg.writes->gainUpUnresponsive ? 2 : 0;
     bool gainTextWritten = false;
     // Write position for the next gain delta segment: the first pass
@@ -789,6 +930,12 @@ inline int TuneFaceExposure(float firstLuma,
             // AE takeover may itself restore enough light. Do not chase the
             // gain correction's extra margin on an already in-band face;
             // otherwise a needless gain overshoot requires exposure recovery.
+            if (measurementValid && luma < cfg.minFaceLuma && knobs.profile) {
+                const int previous = lightSteps;
+                const bool stop = adjustLight(true,luma);
+                steps += lightSteps-previous;
+                if (stop) return steps;
+            }
             gainFirst = measurementValid && luma < cfg.minFaceLuma;
         } else {
             measurementValid = false;
@@ -808,6 +955,7 @@ inline int TuneFaceExposure(float firstLuma,
         steps += rescueSteps;
         gainFirst = measurementValid && luma < cfg.minFaceLuma;
     }
+    if (knobs.exposureFirst) gainFirst = false;
     int gainSteps = 0;
     if (measurementValid && gainFirst && gainDeadSteps < 2 &&
         detail::KnobReady(knobs.gainRange, knobs.gainSet)) {
@@ -905,7 +1053,7 @@ inline int TuneFaceExposure(float firstLuma,
         !knobs.gainGet || !detail::KnobReady(knobs.gainRange, knobs.gainSet) ||
         !knobs.gainRange(gmn, gmx, gstp) || !knobs.gainGet(gcur) ||
         gainDeadSteps >= 2 || gcur >= gmx;
-    if (measurementValid && luma < cfg.minFaceLuma && gainExhausted &&
+    if (!cfg.calibrated && measurementValid && luma < cfg.minFaceLuma && gainExhausted &&
         detail::KnobReady(knobs.exposureRange, knobs.exposureSet)) {
         if (wcscmp(expText, L"n/a") == 0) expText[0] = L'\0';
         const size_t expLen = wcslen(expText);
@@ -1158,7 +1306,10 @@ inline int RecoverSceneDarkness(
                            cfg.exposureUpCapValue, cfg.rescueExposure, before, steps, cfg.maxNoFaceSteps);
             continue;
         }
-        const bool gainReady = !gainUnresponsive && knobs.gainRange && knobs.gainGet &&
+        long exposure = 0;
+        const bool tryExposure = knobs.exposureFirst && knobs.exposureGet &&
+            knobs.exposureGet(exposure) && exposure < cfg.exposureUpCapValue;
+        const bool gainReady = !tryExposure && !gainUnresponsive && knobs.gainRange && knobs.gainGet &&
             knobs.gainSet && knobs.gainRange(mn, mx, step) && knobs.gainGet(cur) &&
             mn <= mx && cur >= mn && cur < mx && step > 0;
         if (gainReady) {
@@ -1333,8 +1484,10 @@ inline int TuneFaceExposure(const SensorKnobs& knobs,
                 if (!cfg.persistPath.empty()) SaveTuneKnobState(cfg.persistPath, knobs);
                 return 0;
             }
+            auto scene = cfg;
+            scene.backlit = BacklitFace(frame,luma);
             return TuneFaceExposure(luma, knobs, grab, detector, isCancelled,
-                                    cameraRotation, cfg);
+                                    cameraRotation, scene);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }

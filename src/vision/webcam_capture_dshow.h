@@ -26,6 +26,7 @@
 #include <chrono>
 
 #include "camera_types.h"
+#include "camera_profile.h"
 
 // ISampleGrabberCB was removed from Win10+ SDK, but CLSIDs are still
 // in strmiids.lib.  Declare minimal interface.
@@ -106,6 +107,10 @@ public:
     // its devicePath matches; on any mismatch or failure it silently falls
     // back to the full legacy construction.
     bool Preload(const std::wstring& devicePath = L"");
+    const std::wstring& DevicePath() const { return m_devicePath; }
+    const std::wstring& CaptureMode() const { return m_captureMode; }
+    // Elapsed time since the last complete sample, or -1 before the first.
+    long long SourceAgeMs();
     bool IsInitialized() const { return m_initialized; }
     // frameSequence (optional): receives the sequence number of the frame
     // that was copied out, read under the same lock as the copy. The counter
@@ -129,6 +134,11 @@ public:
     bool GetExposureRange(long* pMin, long* pMax, long* pStep);
     bool GetExposure(long* pValue, bool* pManual = nullptr);
     bool SetExposure(long value, bool manual = true);
+    // Only manual image controls with a readable baseline can be borrowed.
+    bool ReadAutoLight(AutoLightControl control, ControlRange& range, long& value);
+    bool ChangeAutoLight(const AutoLightSetting& setting, bool enable);
+    bool CheckLight(const AutoLightSetting& s, bool enabled);
+    bool RestoreAutoLight();
     void Pause();    // stop graph → camera LED off
     void Shutdown();
 
@@ -137,6 +147,8 @@ public:
     static std::vector<CameraDeviceInfo> ListCameras();
 
 private:
+    // Offline control diagnostics query the active source without opening a second graph.
+    friend class CameraControlProbe;
     // COM initialization is thread-local. The enrollment UI is STA because
     // WebView2 requires it; the Session 0 worker is MTA. DirectShow can use
     // either existing apartment, but must only CoUninitialize an apartment it
@@ -191,6 +203,8 @@ private:
     Microsoft::WRL::ComPtr<IBaseFilter>     m_pDecoder;
     Microsoft::WRL::ComPtr<IBaseFilter>     m_pMjpegDecoder;
     Microsoft::WRL::ComPtr<IMoniker>        m_pMoniker;
+    AutoLightSetting m_borrowedLight;
+    std::wstring     m_devicePath, m_captureMode;
     std::wstring     m_preloadDevicePath;
     bool             m_preloadValid  = false;
     bool             m_directDecoder = false;
@@ -201,6 +215,7 @@ private:
     CRITICAL_SECTION m_frameCs;
     BYTE*  m_frameBuffer = nullptr;
     long   m_frameSize   = 0;
+    std::chrono::steady_clock::time_point m_receivedAt{};
     bool   m_frameReady  = false;
     unsigned long long m_frameSeq = 0;   // bumped per delivered frame; monotonic
     int    m_width       = 1280;
