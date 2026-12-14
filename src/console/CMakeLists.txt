@@ -55,6 +55,7 @@ add_executable(LockFaceConsole
     main.cpp
     WebviewHost.cpp
     EnrollmentWizard.cpp
+    camera_calibration.cpp
     preview_exposure.cpp
     preview_frame_encoder.cpp
     enrollment_capture.cpp

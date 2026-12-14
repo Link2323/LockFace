@@ -573,8 +573,8 @@ LRESULT WebviewHost::HandleMessage(HWND hWnd, UINT msg, WPARAM wp, LPARAM lp) {
                 // User returned — restart preview only if it was running when
                 // the session locked (cam tab active at that moment).
                 if (m_previewActiveAtLock) {
-                    FACELOGIN_INFO(L"WebviewHost: session unlocked — restarting camera");
-                    m_wizard->StartPreview();
+                    FACELOGIN_INFO(L"WebviewHost: session unlocked — waiting for camera release");
+                    m_wizard->ResumePreviewAfterUnlock();
                 } else {
                     FACELOGIN_INFO(L"WebviewHost: session unlocked — camera stays off "
                                    L"(preview was not active at lock)");
@@ -773,6 +773,8 @@ void WebviewHost::EnableCustomFrame() {
         if (res) *res = MakeBool(ok); \
     }) \
     X(GetUiLanguage, 50, if (res) *res = MakeStr(ConsoleIsEnglish() ? "en" : "zh-CN")) \
+    X(RecalibrateCamera, 55, if (res) *res = MakeBool(m_wizard->Recalibrate())) \
+    X(SkipCalibration, 56, m_wizard->SkipCalibration()) \
     X(GetPreviewHealth, 53, if (res) *res = MakeStr(m_wizard->GetPreviewHealth())) \
     X(ReconnectPreview, 54, if (res) *res = MakeBool(m_wizard->RestartPreview())) \
     X(GetLanguageMode, 51, if (res) *res = MakeStr(facelogin::WstrToUtf8(facelogin::ui::LanguageMode()))) \

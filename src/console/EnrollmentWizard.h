@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <future>
 #include <mutex>
@@ -17,6 +18,7 @@
 
 #include "../common/frame_image.h"
 #include "../vision/face_align.h"
+#include "../vision/camera_profile.h"
 #include "../vision/liveness_types.h"
 #include "../vision/onnx_models.h"
 #include "../vision/webcam_capture_dshow.h"
@@ -24,6 +26,7 @@
 
 namespace facelogin {
 
+class CameraCalibration;
 class PreviewExposure;
 class PreviewFrameEncoder;
 class EnrollmentAccounts;
@@ -39,6 +42,9 @@ public:
     // === Called from JS via host object ===
 
     bool StartPreview();
+    void ResumePreviewAfterUnlock();
+    bool Recalibrate();
+    void SkipCalibration();
     void StopPreview();
     std::string GetUsername() const;
     std::string GetUserSid() const;
@@ -130,7 +136,7 @@ public:
     // the UI thread; stopped previews (minimize/lock) are intentional pauses.
     std::string GetPreviewHealth();
 
-    bool IsPreviewRunning() const { return m_previewRunning; }
+    bool IsPreviewRunning() const { return m_previewRunning || m_resumeAt.has_value(); }
     void SetSessionLocked(bool locked) { m_sessionLocked = locked; }
 
     // Window focus/minimize state pushed by WebviewHost (WM_ACTIVATE /
@@ -158,6 +164,16 @@ public:
 private:
     std::string FacesToJson(const std::vector<facelogin::FaceWithKps>& faces);
 
+    enum class PreviewMode { Normal, Automatic, AuthCalibration, PreviewCalibration };
+    bool OpenPreview(PreviewMode mode, std::wstring device);
+    void CompleteCalibration();
+    std::unique_ptr<CameraCalibration> m_calibration;
+    std::chrono::steady_clock::time_point m_calibrationDeadline;
+    std::wstring m_recordBase, m_previewBase, m_authBase;
+    CameraProfile m_pendingAuth;
+    bool m_authCalibration{}, m_review{};
+    std::atomic<bool> m_previewReview{false};
+    std::string m_calibrationResult;
     std::unique_ptr<PreviewExposure> m_previewExposure;
 
     bool SaveEnrollmentImpl(const std::wstring& password,
@@ -213,6 +229,8 @@ private:
 
     // Preview state
     bool m_previewRunning = false;
+    std::atomic<bool> m_observingExposure{false};
+    std::optional<std::chrono::steady_clock::time_point> m_resumeAt;
     bool m_sessionLocked = false; // UI-thread lifecycle guard for manual reconnect
 
     EnrollmentCapture m_capture;

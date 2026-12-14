@@ -1,4 +1,7 @@
 #include "face_gain_tune.h"
+#include "../../src/console/preview_light.h"
+#include "../../src/console/preview_light_retest.h"
+#include "../../src/console/camera_calibration.h"
 
 #include <vector>
 #include <fstream>
@@ -47,6 +50,501 @@ GainTuneConfig Config(const StateFile& file) {
     return cfg;
 }
 const auto noCancel = [] { return false; };
+
+struct CalibrationSensor {
+    bool connected = true, manual = true, gainManual = false;
+    long exposure = -4, gain = 128;
+    int writes = 0;
+    bool IsInitialized() { return connected; }
+    long long age = 0;
+    long long SourceAgeMs() const { return age; }
+    bool lights = true, independentGain = false;
+    AutoLightControl boosted{};
+    bool ReadAutoLight(AutoLightControl c,ControlRange& range,long& value) {
+        if (c == AutoLightControl::Gain) {
+            if (!independentGain) return false;
+            range = {0,255,1};
+            value = gain;
+            return true;
+        }
+        if (!lights) return false;
+        range = {0,8,1};
+        value = boosted == c || boosted == AutoLightControl::Combined ? 8 : 0;
+        return true;
+    }
+    bool ChangeAutoLight(const AutoLightSetting& s,bool enable) {
+        if (s.control == AutoLightControl::Gain) gain = enable ? s.target : s.baseline;
+        boosted = enable ? s.control : AutoLightControl::None;
+        return true;
+    }
+    bool GetExposureRange(long* a,long* b,long* step) { *a=-11; *b=-2; *step=1; return true; }
+    bool GetGainRange(long* a,long* b,long* step) { *a=0; *b=255; *step=1; return true; }
+    bool GetExposure(long* v,bool* mode) { *v=exposure; if (mode) *mode=manual; return true; }
+    bool GetGain(long* v,bool* mode) { *v=gain; if (mode) *mode=gainManual; return true; }
+    bool SetExposure(long v,bool mode) { ++writes; exposure=v; manual=mode; return true; }
+    bool SetGain(long v,bool mode) { ++writes; gain=v; gainManual=mode; return true; }
+};
+
+void TestCalibrationSourceTimeout() {
+    using namespace std::chrono_literals;
+    CalibrationSensor camera;
+    auto now = CameraCalibration::Clock::now();
+    CameraCalibration run(camera,now+10s,[&] { return now; });
+    camera.age = -1;
+    now += 4999ms;
+    Check(run.CheckSource(),"startup grace while waiting for first callback");
+    now += 1ms;
+    Check(!run.CheckSource() && run.done && run.stalled && !run.success && !camera.writes,
+          "startup timeout does not write controls");
+
+    CameraCalibration active(camera,now+10s,[&] { return now; });
+    camera.age = 0;
+    FrameImage frame(100,100);
+    active.Feed(frame,nullptr);
+    camera.age = 999;
+    Check(active.CheckSource(),"short source pause while adjusting");
+    camera.age = 1000;
+    Check(!active.CheckSource() && active.stalled && !active.success && camera.manual,
+          "true stall restores original mode without waiting for another frame");
+}
+
+void TestCalibrationDrift() {
+    using namespace std::chrono_literals;
+    CalibrationSensor camera;
+    auto now = CameraCalibration::Clock::now();
+    CameraCalibration run(camera,now+10s,[&] { return now; });
+    FrameImage frame(100,100);
+    OnnxDetector::Detection face{10,10,89,89};
+    for (int n=0; n<205 && !run.done; ++n) {
+        now += 50ms;
+        const unsigned char y = camera.boosted == AutoLightControl::Backlight ? 75 :
+            run.lightProgress == 2 ? 45 : 51;
+        for (size_t j=0; j<frame.size(); ++j) frame[j]=RgbPixel(y,y,y);
+        run.Feed(frame,&face);
+    }
+    const auto logs = Logger::Instance().GetRecentLogs();
+    Check(run.done && !run.stalled && !run.success && camera.manual &&
+          std::ranges::any_of(logs,[](const auto& line) {
+              return line.find(L"baseline drift control=backlight before=51 returned=45") != std::wstring::npos;
+          }),"baseline drift is reported separately from source failure");
+}
+
+void TestLightAbort() {
+    using namespace std::chrono_literals;
+    CalibrationSensor sensor;
+    auto now = CameraCalibration::Clock::now();
+    CameraCalibration run(sensor,now+10s,[&] { return now; });
+    FrameImage frame(100,100);
+    for (size_t i=0; i<frame.size(); ++i) frame[i]=RgbPixel(35,35,35);
+    OnnxDetector::Detection face{10,10,89,89};
+    for (int i=0; i<25; ++i) {
+        now += 50ms;
+        run.Feed(frame,&face);
+    }
+    Check(sensor.boosted==AutoLightControl::Backlight,"backlight probe active before cancellation");
+    run.Abort();
+    Check(!run.success && sensor.boosted==AutoLightControl::None && sensor.manual,
+          "cancel restores temporary light and shutter mode");
+}
+
+void TestAutoLight() {
+    using namespace std::chrono_literals;
+    for (auto working : {AutoLightControl::Backlight,AutoLightControl::Brightness}) {
+        CalibrationSensor sensor;
+        auto now = CameraCalibration::Clock::now();
+        CameraCalibration run(sensor,now+10s,[&] { return now; });
+        FrameImage frame(100,100);
+        OnnxDetector::Detection face{10,10,89,89};
+        for (int n=0; n<205 && !run.done; ++n) {
+            now += 50ms;
+            unsigned char y = sensor.boosted == working ? 78 : 32;
+            for (size_t j=0; j<frame.size(); ++j) frame[j]=RgbPixel(y,y,y);
+            run.Feed(frame,&face);
+        }
+        const int index = working == AutoLightControl::Backlight ? 0 : 1;
+        Check(run.success && run.profile.lights[index].control == working && run.profile.PreferAuto() &&
+              sensor.boosted == AutoLightControl::None && sensor.manual,
+              "AE boost requires return evidence and restores the camera");
+        StateFile file;
+        CameraProfile read;
+        Check(SaveProfile(file.path,run.profile) && LoadProfile(file.path,read) &&
+              read.lights[index].Verified(),"verified auto control survives mode profile round trip");
+        DeleteFileW((file.path+L".profile").c_str());
+        Sensor manual;
+        auto knobs = manual.Knobs();
+        knobs.exposureIsManual = [](bool& m){ m=false; return true; };
+        int changes = 0;
+        ApplyProfile(knobs,read,[&](const AutoLightSetting& s,bool enable) {
+            ++changes;
+            return sensor.ChangeAutoLight(s,enable);
+        });
+        auto cfg = Config(file);
+        ConfigureTune(knobs,cfg);
+        auto measure = [](float& y){ y=78; return true; };
+        TuneFaceExposure(78,knobs,measure,noCancel,cfg);
+        Check(changes==0,"in-band AE needs no boost");
+        TuneFaceExposure(32,knobs,measure,noCancel,cfg);
+        Check(changes==1 && sensor.boosted==working && manual.gainWrites.empty(),
+              "dim AE uses calibrated image control only");
+        TuneFaceExposure(140,knobs,measure,noCancel,cfg);
+        Check(changes==2 && sensor.boosted==AutoLightControl::None,"undo boost before overexposure correction");
+    }
+}
+
+void TestIndependentAutoGain() {
+    using namespace std::chrono_literals;
+    CalibrationSensor sensor;
+    sensor.lights = false;
+    sensor.independentGain = true;
+    sensor.gainManual = true;
+    auto now = CameraCalibration::Clock::now();
+    CameraCalibration run(sensor,now+10s,[&] { return now; });
+    FrameImage frame(100,100);
+    OnnxDetector::Detection face{10,10,89,89};
+    for (int n=0; n<205 && !run.done; ++n) {
+        now += 50ms;
+        const unsigned char y = sensor.gain > 128 ? 70 : 35;
+        for (size_t j=0; j<frame.size(); ++j) frame[j]=RgbPixel(y,y,y);
+        // Switching away from AE hides the face for this camera.
+        run.Feed(frame,run.stage > 0 ? nullptr : &face);
+    }
+    StateFile file;
+    const auto& p = run.profile;
+    Check(run.success && p.BestLight(false,35,false,0)==2 &&
+          p.lights[0].result==Response::Unsupported && p.gain==Response::Unknown &&
+          p.BestLight(true,35,false,0)<0 && sensor.gain==128 && sensor.manual &&
+          SaveProfile(file.path,p),"AE gain evidence survives loss of face during manual test");
+    DeleteFileW((file.path+L".profile").c_str());
+}
+
+void TestPreviewLightWindow() {
+    for (int scenario=0; scenario<7; ++scenario) {
+        CameraProfile p;
+        p.lights[0] = {AutoLightControl::Backlight,{0,8,1},0,8,39,70,40};
+        p.lights[0].result = Response::Effective;
+        Sensor sensor;
+        auto knobs = sensor.Knobs();
+        knobs.exposureIsManual = [](bool& m) { m=false; return true; };
+        bool on = false;
+        int observations = 0;
+        ApplyProfile(knobs,p,[&](const AutoLightSetting&,bool enable) { on=enable; return true; });
+        knobs.responseObserved = [&](MeasuredControl,bool) { ++observations; };
+        GainTuneConfig cfg;
+        ConfigureTune(knobs,cfg);
+        cfg.previewLight = scenario != 1;
+        int count = 0;
+        auto measure = [&](float& value) {
+            ++count;
+            value = count%2 ? 57.f : 64.f;
+            if (scenario == 2) value = 130;
+            if (scenario == 3 && count == 39) return false;
+            if (scenario == 4 && count == 39) value = 27;
+            if (scenario == 5) value = count%2 ? 24.f : 26.f;
+            return true;
+        };
+        TuneFaceExposure(24,knobs,measure,[&] { return scenario==6 && count==39; },cfg);
+        Check(on == (scenario==0) && !observations && sensor.gainWrites.empty(),
+              "preview retains sustained useful light only, without learning unstable evidence");
+    }
+}
+
+void TestPreviewShadows() {
+    PreviewShadows shadows;
+    FrameImage original(1,2);
+    original[0] = {23,23,23};
+    original[1] = {200,225,255};
+    FrameImage display = original;
+    shadows.Observe(23);
+    shadows.Apply(display);
+    Check(display[0].red >= 65 && display[0].red <= 76 && original[0].red == 23,
+          "preview lifts shadows only on the display copy");
+    Check(display[1].red == 200 && display[1].green == 225 && display[1].blue == 255,
+          "preview preserves highlights");
+    for (int i=0; i<20; ++i) shadows.Observe(85);
+    Check(!shadows.Active(),"shadow correction fades out on well-lit faces");
+}
+
+CameraProfile DisabledPreviewLight() {
+    CameraProfile profile;
+    profile.lights[0] = {AutoLightControl::Backlight,{0,8,1},0,8,37,65,38};
+    profile.lights[0].result = Response::Effective;
+    profile.deviations[2] = 3;
+    return profile;
+}
+
+void TestPreviewRetest() {
+    auto profile = DisabledPreviewLight();
+    Check(!profile.HasLight(false) && profile.NeedsReview(),"disabled backlight is not used normally");
+    profile.authKey.fill(L'a');
+    Check(!SeparatePreviewRecord(profile,std::wstring(64,L'a')) &&
+          SeparatePreviewRecord(profile,std::wstring(64,L'b')), "never retest a shared auth record");
+    PreviewLightRetest guarded;
+    const auto now = std::chrono::steady_clock::now();
+    Check(!guarded.Feed(profile,true,23,now,{},{},{}) &&
+          !guarded.Feed(profile,false,70,now,{},{},{}) &&
+          !guarded.Feed(profile,false,12,now,{},{},{}),
+          "skip mismatched mode, adequate light and unreliable dark baseline");
+    Check(guarded.Feed(profile,false,23,now,{},{},{}) &&
+          guarded.Feed(profile,false,23,now+std::chrono::seconds(4),{},{},{}) &&
+          guarded.Finished() && profile.NeedsReview(),"timed out baseline remains disabled");
+    auto run = [](int peak,int returned,bool saveOk,bool interrupt,bool readOk,bool expectRecovery) {
+        auto p = DisabledPreviewLight();
+        p.deviations[1] = 2;
+        PreviewLightRetest retest;
+        bool on = false;
+        int writes = 0, saves = 0;
+        for (int i=0; i<80; ++i) {
+            if (interrupt && i == 6) retest.Interrupt();
+            retest.Feed(p,false,static_cast<float>(on ? peak : writes ? returned : 23),
+                std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(i*100),
+                [&](const AutoLightSetting&,bool enabled) { return enabled == on && (!enabled || readOk); },
+                [&](const AutoLightSetting&,bool enabled) { ++writes; on = enabled; return true; },
+                [&](const CameraProfile& candidate) {
+                    ++saves;
+                    Check(candidate.deviations[1]==2 && candidate.HasLight(false),"only retested slot changes");
+                    return saveOk;
+                });
+        }
+        Check(writes==2 && !on && retest.Finished(),"one round trip and no repeated attempts");
+        Check(p.HasLight(false)==expectRecovery && p.NeedsReview()!=expectRecovery,
+              "only verified and persisted preview light recovers");
+        Check(saves==int(expectRecovery || !saveOk),"no write for inconclusive evidence");
+    };
+    run(44,24,true,false,true,true);
+    run(25,23,true,false,true,false);
+    run(44,31,true,false,true,false);
+    run(44,23,false,false,true,false);
+    run(44,23,true,true,true,false);
+    run(44,23,true,false,false,false);
+    run(130,23,true,false,true,false);
+    run(-1,23,true,false,true,false);
+}
+
+void TestPreviewPartialLight() {
+    Sensor sensor;
+    auto knobs = sensor.Knobs();
+    knobs.exposureIsManual = [](bool& manual) { manual=false; return true; };
+    CameraProfile profile;
+    profile.lights[0] = {AutoLightControl::Backlight,{0,8,1},0,8,39,70,40};
+    profile.lights[0].result = Response::Effective;
+    bool on = false;
+    ApplyProfile(knobs,profile,[&](const AutoLightSetting&,bool enable) { on=enable; return true; });
+    GainTuneConfig cfg;
+    cfg.previewLight = true;
+    cfg.settleMs = 0;
+    ConfigureTune(knobs,cfg);
+    auto measure = [&](float& y) { y=on ? 44.31f : 23.f; return true; };
+    unsigned excluded = 0;
+    const auto result = TryPreviewLight(23,knobs,cfg,measure,noCancel,excluded);
+    Check(result == PreviewLightResult::Partial && on,"preview keeps measured improvement from 23 to 44 even below 50");
+    const auto lost = [](float&) { return false; };
+    Check(TryPreviewLight(23,knobs,cfg,lost,noCancel,excluded)==PreviewLightResult::Retry &&
+          !on && !excluded,"brief loss restores and leaves candidate eligible");
+    const auto bright = [](float& y) { y=131; return true; };
+    Check(TryPreviewLight(23,knobs,cfg,bright,noCancel,excluded)==PreviewLightResult::Retry &&
+          !on && excluded==1,"overexposure restores and excludes failed candidate");
+    cfg.settleMs = 900;
+    excluded = 0;
+    int samples = 0;
+    auto shimmer = [&](float& y) { y = ++samples%2 ? 41.f : 46.f; return true; };
+    Check(TryPreviewLight(23,knobs,cfg,shimmer,noCancel,excluded)==PreviewLightResult::Partial &&
+          on && samples==40,"sustained partial improvement survives plateau timeout");
+}
+
+void TestMultipleStrategies() {
+    using namespace std::chrono_literals;
+    CalibrationSensor camera;
+    auto now = CameraCalibration::Clock::now();
+    CameraCalibration run(camera,now+10s,[&] { return now; });
+    FrameImage frame(100,100);
+    OnnxDetector::Detection face{10,10,89,89};
+    for (int n=0; n<205 && !run.done; ++n) {
+        now += 50ms;
+        unsigned char y = 32;
+        if (camera.manual) {
+            if (camera.boosted == AutoLightControl::Brightness) y = 76;
+        } else if (camera.boosted == AutoLightControl::Combined) y = 65;
+        else if (camera.boosted != AutoLightControl::None) y = 45;
+        for (size_t j=0; j<frame.size(); ++j) frame[j]=RgbPixel(y,y,y);
+        run.Feed(frame,&face);
+    }
+    auto p = run.profile;
+    Check(run.success && p.lights[0].Verified() && p.lights[1].Verified() &&
+          p.lights[3].Verified() && p.lights[4].result == Response::Ineffective &&
+          p.lights[5].Verified(),"measure multiple strategies independently in each mode");
+    StateFile file;
+    Check(SaveProfile(file.path,p) && LoadProfile(file.path,p),"combined profile roundtrip");
+    auto invalid = p;
+    invalid.version = 2;
+    Check(!SaveProfile(file.path,invalid),"reject obsolete calibration");
+    invalid = p;
+    invalid.lights[3].secondTarget = 7;
+    Check(!SaveProfile(file.path,invalid),"reject unverified pair parameters");
+    DeleteFileW((file.path+L".profile").c_str());
+    Check(p.BestLight(false,32,false,0)==3 && p.BestLight(true,32,false,0)==5 &&
+          p.BestLight(false,42,false,0)!=3,"combination only when singles fall short");
+    p.lights[3].boosted = 130;
+    Check(p.BestLight(false,32,false,0)!=3,"avoid predicted overexposure");
+    p.lights[0].boosted = 66;
+    p.lights[1].boosted = 75;
+    Check(p.BestLight(false,32,false,0)==1 && p.BestLight(false,32,true,0)==0,
+          "backlight preference depends on scene");
+    Sensor sensor;
+    auto knobs = sensor.Knobs();
+    knobs.exposureIsManual = [](bool& m) { m=false; return true; };
+    std::vector<AutoLightControl> sequence;
+    ApplyProfile(knobs,p,[&](const AutoLightSetting& s,bool enable) {
+        sequence.push_back(enable ? s.control : AutoLightControl::None);
+        return camera.ChangeAutoLight(s,enable);
+    });
+    knobs.responseObserved = [&](MeasuredControl c,bool ok) { p.Observe(c,ok); };
+    auto cfg = Config(file);
+    TuneWriteTracker writes;
+    cfg.writes = &writes;
+    ConfigureTune(knobs,cfg);
+    auto measure = [&](float& y) {
+        y = camera.boosted == AutoLightControl::Backlight ? 66.f :
+            camera.boosted == AutoLightControl::Brightness ? 140.f : 32.f;
+        return true;
+    };
+    TuneFaceExposure(32,knobs,measure,noCancel,cfg);
+    Check(sequence == std::vector{AutoLightControl::Brightness,AutoLightControl::None,
+          AutoLightControl::Backlight} && p.BestLight(false,32,false,0)==0,
+          "roll back actual overshoot, verify baseline, switch and demote");
+    TuneFaceExposure(32,knobs,measure,noCancel,cfg);
+    Check(sequence.size()==3,"do not repeat attempts during late correction");
+    for (int n=0; n<2; ++n) p.Observe(CameraProfile::LightId(1),false);
+    Check(p.NeedsReview() && !p.Available(CameraProfile::LightId(1)) &&
+          p.Available(CameraProfile::LightId(0)) && p.Available(CameraProfile::LightId(5)),
+          "separate deviation streak for each mode and control");
+
+    p.gain = p.exposure = Response::Effective;
+    p.samples[0].settledMs = 1800;
+    knobs = sensor.Knobs();
+    bool pinned = false;
+    knobs.exposureIsManual = [&](bool& m) { m=pinned; return true; };
+    knobs.exposureSet = [&](long v) { pinned=true; sensor.exposure=v; return true; };
+    p.lights[5] = {};
+    writes = {};
+    ApplyProfile(knobs,p,[](const AutoLightSetting&,bool) {
+        Check(false,"slow AE must yield to verified manual gain");
+        return false;
+    });
+    ConfigureTune(knobs,cfg);
+    TuneFaceExposure(78,knobs,measure,noCancel,cfg);
+    Check(!pinned && sensor.gainWrites.empty(),"in-band frame leaves camera alone");
+    TuneFaceExposure(27,knobs,[&](float& y) { y=sensor.Luma(); return true; },noCancel,cfg);
+    Check(!knobs.preferAuto && pinned && sensor.exposure==-4 && !sensor.gainWrites.empty(),
+          "slow AE and no motion clearance favor gain");
+}
+
+void TestCalibrationSession() {
+    using namespace std::chrono_literals;
+    using Clock = CameraCalibration::Clock;
+    for (int scenario = 0; scenario < 9; ++scenario) {
+        CalibrationSensor sensor;
+        sensor.lights = false;
+        auto now = Clock::time_point{} + 1s;
+        CameraCalibration run(sensor,now+10s,[&] { return now; });
+        FrameImage frame(100,100);
+        OnnxDetector::Detection face{10,10,89,89};
+        for (int n=0; n<210 && !run.done; ++n) {
+            now += 50ms;
+            unsigned char y = sensor.exposure == -3 ? 95 : 62;
+            if (scenario == 1 && sensor.gain > 128) y += 15;
+            if (run.stage == 2) {
+                if (scenario == 2) run.skip = true;
+                if (scenario == 3) {
+                    sensor.connected = false;
+                    const int writes = sensor.writes;
+                    run.Abort();
+                    Check(sensor.writes == writes,"disconnected camera receives no restoration");
+                    break;
+                }
+                if (scenario == 4) { now += 1s; sensor.age = 1000; }
+                if (scenario == 8 && sensor.age == 0) { now += 350ms; sensor.age = 10; }
+            }
+            if (run.stage == 6 && scenario == 5) run.skip = true;
+            for (size_t j=0; j<frame.size(); ++j) {
+                // Translate vertical stripes one pixel per fresh frame.
+                const auto value = static_cast<unsigned char>(scenario == 7 && run.stage >= 6
+                    ? y + (((j%100+n)%8 < 4) ? 15 : -15) : y);
+                frame[j]=RgbPixel(value,value,value);
+            }
+            if (scenario == 7) face.kps[4] = 44.f + static_cast<float>(n%12);
+            run.Feed(frame,scenario == 6 ? nullptr : &face);
+        }
+        Check(run.done && run.success == (scenario < 2 || scenario == 5 || scenario == 7 || scenario == 8),"bounded calibration outcome");
+        if (scenario != 3)
+            Check(sensor.exposure == -4 && sensor.manual && sensor.gain == 128 && !sensor.gainManual,
+                  "probe restores both controls and modes");
+        if (run.success) {
+            Check(run.profile.gain == (scenario == 1 ? Response::Effective : Response::Ineffective)
+                  && run.profile.exposure == Response::Effective,"reversible response measurement");
+            Check(run.profile.cap == (scenario == 7 ? -2 : -4),
+                  "only measured movement and clear updates allow longer exposure");
+            StateFile file;
+            Check(SaveProfile(file.path,run.profile),"completed session can be persisted");
+            DeleteFileW((file.path+L".profile").c_str());
+        }
+    }
+}
+
+void TestCameraProfiles() {
+    Check(ClassifyResponse(129,92,126,-1)==Response::Effective, "USB exposure curve");
+    Check(ClassifyResponse(125,125,124,-1)==Response::Ineffective, "USB inert gain");
+    Check(ClassifyResponse(125,125,108,-1)==Response::Unknown, "ambient drift invalidates return");
+    Check(ClassifyResponse(40,59,41,1)==Response::Effective, "working gain");
+    Check(ClassifyResponse(5,6,5,1)==Response::Unknown, "black frames cannot prove inert gain");
+    CameraProfile profile;
+    profile.exposure = Response::Effective;
+    profile.gain = Response::Ineffective;
+    profile.exposureRange = {-11,-2,1};
+    profile.gainRange = {0,255,1};
+    StateFile file;
+    CameraProfile read;
+    Check(SaveProfile(file.path,profile) && LoadProfile(file.path,read) &&
+          read.gain == profile.gain && !LoadProfile(file.path+L"-other",read), "profile isolated roundtrip");
+    profile.cap = -3;
+    profile.samples[6] = {-4,128,62,0,1500,300,240,200};
+    profile.samples[7] = {-3,128,95,0,1500,300,80,200};
+    Check(!SaveProfile(file.path,profile) && LoadProfile(file.path,read) && read.cap == -4,
+          "30 callbacks with eight updates cannot unlock -3 or replace previous profile");
+    profile.samples[7].changedFps10 = 220;
+    profile.samples[7].sharpness1000 = 100;
+    Check(!SaveProfile(file.path,profile),"motion blur rejects longer exposure");
+    profile.samples[7].sharpness1000 = 175;
+    Check(SaveProfile(file.path,profile),"verified exposure accepted");
+    Sensor sensor;
+    auto knobs = sensor.Knobs();
+    ApplyProfile(knobs,profile);
+    auto cfg = Config(file);
+    ConfigureTune(knobs,cfg);
+    TuneFaceExposure(35.f,knobs,[&](float& y) { y = sensor.exposure == -3 ? 75.f : 35.f; return true; },
+                     noCancel,cfg);
+    Check(sensor.exposure == -3 && sensor.gainWrites.empty(),"skip inert gain and use verified exposure");
+    sensor.exposure = -2;
+    ApplyTuneKnobState(knobs,{true,-2,false,0,true,true});
+    Check(sensor.exposure == -2,"replay does not darken intact longer exposure");
+    profile.automatic = Response::Effective;
+    profile.samples[0].luma = 80;
+    knobs = sensor.Knobs();
+    knobs.exposureSetAuto = [](long) { return false; };
+    ApplyProfile(knobs,profile);
+    Check(!ReplayExposureState(knobs,L"").usingAutoExposure,"failed AE preserves manual fallback");
+    knobs.exposureSetAuto = [](long) { return true; };
+    Check(ReplayExposureState(knobs,L"").usingAutoExposure,"fast stable AE wins");
+    Check(profile.Observe(MeasuredControl::Exposure,false) && profile.Observe(MeasuredControl::Exposure,true) && profile.deviations[0]==0,
+          "matching response resets deviation streak");
+    for (int i = 0; i < 3; ++i) profile.Observe(MeasuredControl::Exposure,false);
+    knobs = sensor.Knobs();
+    ApplyProfile(knobs,profile);
+    Check(profile.NeedsReview() && !knobs.exposureRange && knobs.preferAuto,"review isolates stale exposure");
+    auto path = file.path+L".profile";
+    { std::ofstream corrupt(path,std::ios::binary); corrupt << "bad"; }
+    Check(!LoadProfile(file.path,read),"corrupt profile rejected");
+    DeleteFileW(path.c_str());
+}
 
 void TestBrightFineCorrectionAvoidsExposureRoundTrip() {
     StateFile file;
@@ -1010,6 +1508,18 @@ int main(int argc, char** argv) {
         Check(IsSceneDark(frame), "dark face against bright background must trigger recovery");
         return failures ? 1 : 0;
     }
+    TestCalibrationSourceTimeout();
+    TestCalibrationDrift();
+    TestLightAbort();
+    TestAutoLight();
+    TestPreviewLightWindow();
+    TestPreviewShadows();
+    TestPreviewRetest();
+    TestPreviewPartialLight();
+    TestIndependentAutoGain();
+    TestMultipleStrategies();
+    TestCalibrationSession();
+    TestCameraProfiles();
     TestResponseGate();
     TestBrightFineCorrectionAvoidsExposureRoundTrip();
     TestFallbackFineCorrectionMustSettle();

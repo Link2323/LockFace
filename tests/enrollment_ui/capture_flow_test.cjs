@@ -157,6 +157,8 @@ function previewFixture(initialFrame = 'jpeg-a') {
   const error = { hidden: true };
   const reconnect = { disabled: false };
   const nodes = { 'bg-canvas': bg, viewport, 'cam-loading': loading,
+    'calibration-panel': {}, 'calibration-prompt': {}, 'calibration-skip': {},
+    'calibration-progress': {}, 'calibration-retry': {}, 'btn-capture': {},
     'preview-error': error, 'btn-preview-reconnect': reconnect,
     'preview-error-title': {}, 'preview-error-hint': {},
     'face-canvas': { getContext: () => faceContext } };
@@ -183,9 +185,12 @@ function previewFixture(initialFrame = 'jpeg-a') {
     StartPreview: () => state.startOk, SetPreviewSize() {},
     StopPreview() { state.stops = (state.stops || 0) + 1; },
     ReconnectPreview() { state.reconnects++; return state.reconnectOk; },
+    SkipCalibration() { state.skipped = true; },
+    RecalibrateCamera() { state.recalibrated = true; return true; },
     GetPreviewHealth() {
       if (state.healthError) throw new Error('health bridge unavailable');
-      return JSON.stringify({ running: state.running, paused: state.paused, frameAgeMs: state.frameAgeMs,
+      return JSON.stringify({ observingExposure: state.observingExposure, calibration: state.stage, authMode: state.authMode,
+        sourceAgeMs: state.sourceAgeMs, canCalibrate: true, running: state.running, paused: state.paused, frameAgeMs: state.frameAgeMs,
         hasFrame: state.hasFrame === undefined ? !!state.frame : state.hasFrame });
     },
     GetLatestFrameAndFaces(knownVersion) {
@@ -201,7 +206,7 @@ function previewFixture(initialFrame = 'jpeg-a') {
   showBanner() {}, beginPreviewStatus: () => ({ ready() {}, failed() {} }) });
   preview.setConsentGranted(true);
   preview.restartPreview();
-  return { counts, viewport, state, context, preview, loading, transport, error, reconnect,
+  return { nodes, counts, viewport, state, context, preview, loading, transport, error, reconnect,
     imageRequests: () => imageRequests,
     load() { image.complete = true; image.onload(); },
     imageCompletion: () => image.onload,
@@ -235,6 +240,41 @@ test('an empty backend cache waits for a valid JPEG without decoding the separat
   p.poll(); p.load();
   assert.equal(p.imageRequests(), 1);
   assert.equal(p.counts.images, 1);
+});
+
+test('calibration distinguishes processing delays from stopped source callbacks', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.stage = 2;
+  p.state.sourceAgeMs = 15;
+  p.health();
+  p.state.frameAgeMs = 1250;
+  p.state.now = 1250;
+  p.health();
+  assert.equal(p.state.stops || 0, 0);
+  assert.equal(p.error.hidden, true);
+  assert.match(p.nodes['calibration-prompt'].textContent, /调整摄像头参数/);
+  p.state.frameAgeMs = 5;
+  p.state.sourceAgeMs = 999;
+  p.poll(); p.health();
+  assert.equal(p.error.hidden, true);
+  p.state.sourceAgeMs = 1000;
+  p.health();
+  assert.equal(p.error.hidden, false);
+  assert.equal(p.state.stops, 1);
+});
+
+test('a slow preview cannot tear down a camera still delivering frames', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.sourceAgeMs = 12;
+  p.state.frameAgeMs = 1050;
+  p.health();
+  assert.equal(p.state.stops || 0, 0);
+  assert.equal(p.error.hidden, false);
+  assert.match(p.nodes['preview-error-title'].textContent, /更新延迟/);
+  p.state.frameAgeMs = 10; p.health();
+  assert.equal(p.error.hidden, true);
 });
 
 test('a frozen camera shows a persistent reconnect action instead of its last frame', () => {
@@ -276,6 +316,19 @@ test('first camera frames keep a startup allowance instead of the active-feed de
   assert.equal(p.error.hidden, true, 'first-frame startup has five seconds');
   p.state.frameAgeMs = 5000; p.state.now = 5000; p.poll(); p.health();
   assert.equal(p.error.hidden, false, 'startup cannot wait forever');
+});
+
+test('preview light retry can settle without hiding a stopped camera', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.observingExposure = true;
+  p.state.frameAgeMs = 1300;
+  p.state.sourceAgeMs = 30;
+  p.health();
+  assert.equal(p.error.hidden, true);
+  p.state.sourceAgeMs = 1000;
+  p.health();
+  assert.equal(p.state.stops, 1);
 });
 
 test('native resume before its first frame does not inherit the old ready-session timeout', () => {
@@ -430,6 +483,26 @@ test('reconnect cannot interrupt capture, or survive withdrawal or a page switch
     for (const fn of queued) fn();
     assert.equal(p.state.reconnects, 0, stop);
   }
+});
+
+test('calibration keeps capture unavailable across modes and exposes skip and retry', () => {
+  const p = previewFixture();
+  p.load();
+  p.state.stage = 2; p.state.authMode = true; p.health();
+  assert.equal(p.nodes['btn-capture'].disabled, true);
+  assert.equal(p.nodes['calibration-progress'].value, 2);
+  p.state.stage = 7; p.state.authMode = false; p.health();
+  assert.equal(p.nodes['calibration-progress'].value, 16);
+  assert.match(p.nodes['calibration-prompt'].textContent, /转头/);
+  p.nodes['calibration-skip'].onclick();
+  assert.equal(p.state.skipped, true);
+  p.state.stage = -1; p.health();
+  assert.equal(p.nodes['btn-capture'].disabled, false);
+  assert.equal(p.nodes['calibration-panel'].hidden, true);
+  p.nodes['calibration-retry'].onclick();
+  assert.equal(p.state.recalibrated, true);
+  p.preview.stopLoop();
+  assert.equal(p.nodes['calibration-retry'].hidden, true);
 });
 
 test('capture disables reconnect until its own flow has ended', () => {

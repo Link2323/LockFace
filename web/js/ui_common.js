@@ -284,7 +284,7 @@ function createUiCommon(deps) {
     }
     return {
       ready: function() { update(lfT("ready_click_start_capture_to_enroll_your")); },
-      interrupted: function() { update(lfT("preview_interrupted")); },
+      interrupted: function(kind) { update(lfT(kind)); },
       failed: function() { update(lfT("unable_to_start_preview_check_the_camera")); }
     };
   }

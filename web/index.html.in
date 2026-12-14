@@ -77,6 +77,11 @@
         <p id="preview-error-hint" data-i18n="preview_reconnect_hint">请检查摄像头连接，或关闭正在使用它的其他应用，然后重新连接。</p>
         <button type="button" class="btn btn-primary" id="btn-preview-reconnect" onclick="onPreviewReconnect()" data-i18n="preview_reconnect">重新连接</button>
       </div>
+      <div id="calibration-panel" role="status" hidden>
+        <span id="calibration-prompt"></span>
+        <button type="button" id="calibration-skip"></button>
+        <progress id="calibration-progress" max="18" value="0"></progress>
+      </div>
       <div class="cam-caption" id="cam-caption"><span data-i18n="place_your_face_in_the_frame_with">请将面部置于取景框内，确保光线充足。</span></div>
       <div class="banner" id="cam-banner"></div>
     </div>
@@ -86,6 +91,7 @@
         <span class="switch-track"></span>
         <span data-i18n="multi_angle_enrollment_recommended">多角度录入（推荐，侧脸可解锁）</span>
       </label>
+      <button type="button" class="consent-pill" id="calibration-retry" data-i18n="calibration_retry" hidden>重新标定</button>
       <button class="consent-pill" id="btn-consent-status" onclick="onConsentStatus()"
               title="隐私同意状态，点击查看或撤回" data-i18n-title="privacy_consent_status_click_to_view_or"><span data-i18n="privacy_notice">隐私说明</span></button>
     </div>

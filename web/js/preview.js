@@ -27,20 +27,61 @@ function createPreview(deps) {
   var healthIntervalMs = 100;
   var previewStatus = null;
 
+  var calibrating = false, calibrationAuth = false, calibrationResult = '';
+  function updateCalibration(health) {
+    var panel = document.getElementById('calibration-panel');
+    if (!panel) return;
+    var active = health.running && health.calibration >= 0;
+    var retry = document.getElementById('calibration-retry');
+    retry.hidden = active || !health.canCalibrate || !canReconnect();
+    retry.onclick = function() {
+      if (!viewing || !consentGranted || !canReconnect() || calibrating) return;
+      calibrationResult = '';
+      if (H.RecalibrateCamera()) beginLoop(beginPreviewStatus());
+      else showBanner('cam', lfT('calibration_failed'), 'error');
+    };
+    panel.hidden = !active;
+    if (active || calibrating) {
+      document.getElementById('btn-capture').disabled = !!active;
+      if (!calibrating || !active || calibrationAuth !== health.authMode || health.hasFrame === false)
+        lastTransportAt = lastDecodedAt = now();
+    }
+    calibrating = !!active;
+    calibrationAuth = health.authMode;
+    if (active) {
+      var motion = health.calibration >= 7;
+      var mode = health.authMode ? lfT('calibration_auth') : lfT('calibration_preview');
+      document.getElementById('calibration-prompt').textContent = mode + ' · ' +
+        (motion ? lfT('calibration_move') :
+          lfT(health.frameAgeMs >= staleAfterMs || health.sourceAgeMs >= staleAfterMs ?
+            'calibration_adjusting' : 'calibration_still'));
+      document.getElementById('calibration-progress').value =
+        (health.authMode ? 0 : 9) + health.calibration;
+      var skip = document.getElementById('calibration-skip');
+      skip.textContent = motion ? lfT('calibration_skip_motion') : lfT('calibration_skip');
+      skip.onclick = function() { if (calibrating) H.SkipCalibration(); };
+    }
+    if (health.calibrationResult && health.calibrationResult !== calibrationResult) {
+      calibrationResult = health.calibrationResult;
+      showBanner('cam', lfT(calibrationResult),
+        calibrationResult === 'calibration_failed' ? 'error' : 'ok', 5000);
+    }
+  }
+
   function hideError() {
     failed = false;
     document.getElementById('preview-error').hidden = true;
   }
 
-  function showError(startFailed) {
-    var kind = startFailed ? 'preview_unavailable' : 'preview_interrupted';
+  function showError(startFailed, delayed) {
+    var kind = startFailed ? 'preview_unavailable' : delayed ? 'preview_delayed' : 'preview_interrupted';
     if (!failed || errorKind !== kind) {
       document.getElementById('preview-error-title').textContent = lfT(kind);
-      document.getElementById('preview-error-hint').textContent = lfT('preview_reconnect_hint');
+      document.getElementById('preview-error-hint').textContent = lfT(delayed ? 'preview_delayed_hint' : 'preview_reconnect_hint');
       errorKind = kind;
       if (previewStatus) {
         if (startFailed) previewStatus.failed();
-        else if (previewStatus.interrupted) previewStatus.interrupted();
+        else if (previewStatus.interrupted) previewStatus.interrupted(kind);
       }
     }
     failed = true;
@@ -56,7 +97,7 @@ function createPreview(deps) {
   // scene may encode identically. Only native source age can trigger teardown.
   function checkHealth(expected) {
     if (!viewing || generation !== expected) return;
-    var timeoutMs = camReady ? staleAfterMs : startupTimeoutMs;
+    var timeoutMs = camReady && !calibrating ? staleAfterMs : startupTimeoutMs;
     if (!reconnecting) {
       try {
         var health = JSON.parse(H.GetPreviewHealth());
@@ -71,6 +112,14 @@ function createPreview(deps) {
         if (now() - lastHealthAt > startupTimeoutMs) {
           lastTransportAt = lastDecodedAt = now();
         }
+        // The native resume may have waited for exposure settling while this
+        // synchronous health call was in flight.
+        if (paused && health.running) lastTransportAt = lastDecodedAt = now();
+        updateCalibration(health);
+        timeoutMs = camReady && !calibrating ? staleAfterMs : startupTimeoutMs;
+        // Native sample delivery and the processed preview have separate clocks.
+        var sourceAge = typeof health.sourceAgeMs === 'number' ? health.sourceAgeMs :
+          (health.hasFrame === false ? -1 : health.frameAgeMs);
         paused = !health.running && health.paused === true;
         if (paused) {
           // Minimize/session lock deliberately releases the camera. Its native
@@ -81,7 +130,7 @@ function createPreview(deps) {
           // A native resume can fail after lock/minimize. Once that pause has
           // ended, an off camera needs an action rather than quiet waiting.
           showError(true);
-        } else if (health.hasFrame === true && health.frameAgeMs >= 1000 &&
+        } else if (sourceAge >= 1000 &&
                    consentGranted && canReconnect()) {
           // Allow a brief stall to recover. Release a dead graph on the UI
           // thread and invalidate pending decodes until a manual reconnect.
@@ -89,10 +138,11 @@ function createPreview(deps) {
           stopLoop();
           showError(false);
           return;
-        } else if (health.frameAgeMs >= (health.hasFrame === false ? startupTimeoutMs : timeoutMs) ||
+        } else if (sourceAge >= timeoutMs ||
+                   health.frameAgeMs >= (health.hasFrame === false || health.observingExposure ? startupTimeoutMs : timeoutMs) ||
                    now() - lastTransportAt >= timeoutMs ||
                    ((!camReady || decoding) && now() - lastDecodedAt >= timeoutMs)) {
-          showError(false);
+          showError(false, sourceAge >= 0 && sourceAge < staleAfterMs);
         } else if (camReady) {
           if (failed && previewStatus) previewStatus.ready();
           hideError();
@@ -439,6 +489,8 @@ function createPreview(deps) {
   // stays at the call sites — tab switch and finishCapture wrap H.StopPreview
   // in different try/catch shapes, which is deliberate.
   function stopLoop() {
+    updateCalibration({});
+    calibrationResult = '';
     generation++;
     viewing = false;
     clearTimeout(timer);
@@ -456,6 +508,7 @@ function createPreview(deps) {
   return {
     restartPreview: restartPreview,
     reconnect: reconnect,
+    isCalibrating: function() { return calibrating; },
     hasError: function() { return failed; },
     isViewing: function() { return viewing; },
     isReady: function() { return viewing && camReady && !failed && !paused; },

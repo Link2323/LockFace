@@ -1,6 +1,8 @@
 #include "privacy_withdrawal.h"
 #include "EnrollmentWizard.h"
 #include "preview_exposure.h"
+#include "preview_light.h"
+#include "camera_calibration.h"
 #include "preview_frame_encoder.h"
 #include "enrollment_templates.h"
 #include "enrollment_accounts.h"
@@ -94,7 +96,71 @@ EnrollmentWizard::~EnrollmentWizard() {
 // Preview Control
 // ============================================================================
 
+void EnrollmentWizard::ResumePreviewAfterUnlock() {
+    // The worker may still be releasing the graph after Windows reports
+    // unlock. Let the active camera tab's health poll do the delayed open.
+    m_resumeAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(650);
+    FACELOGIN_INFO(L"Preview resume scheduled after camera handoff (650 ms)");
+}
+
 bool EnrollmentWizard::StartPreview() {
+    if (m_sessionLocked) return false;
+    if (m_previewRunning || m_resumeAt) return true;
+    m_calibrationResult.clear();
+    m_review = false;
+    return OpenPreview(PreviewMode::Automatic,Utf8ToWstr(m_config.camera_device));
+}
+
+bool EnrollmentWizard::Recalibrate() {
+    if (!m_previewRunning || !m_config.exposure_control || m_capture.IsRunning() ||
+        m_calibration || m_sessionLocked || m_minimized || m_recordBase.empty()) return false;
+    auto device = m_webcam->DevicePath();
+    m_previewBase = m_recordBase;
+    m_calibrationResult.clear();
+    m_review = false;
+    StopPreview();
+    if (OpenPreview(PreviewMode::AuthCalibration,device)) return true;
+    m_calibrationResult = "calibration_failed";
+    return OpenPreview(PreviewMode::Normal,device);
+}
+
+void EnrollmentWizard::SkipCalibration() {
+    if (m_calibration) m_calibration->skip = true;
+}
+
+void EnrollmentWizard::CompleteCalibration() {
+    auto device = m_webcam->DevicePath();
+    const bool skipAll = m_calibration->skip && m_calibration->stage < 6;
+    const bool ok = m_calibration->success;
+    auto profile = m_calibration->profile;
+    StopPreview();
+    if (m_sessionLocked || m_minimized || PrivacyWithdrawal().Read() != PrivacyWithdrawalState::None)
+        return;
+    if (skipAll) {
+        CameraProfile previous;
+        profile = {};
+        profile.skipped = 1;
+        if (!LoadProfile(m_previewBase,previous) && !SaveProfile(m_previewBase,profile))
+            m_calibrationResult = "calibration_failed";
+        else m_calibrationResult = "calibration_skipped";
+    } else if (m_authCalibration && ok) {
+        m_authBase = m_recordBase;
+        m_pendingAuth = profile;
+        if (std::chrono::steady_clock::now() < m_calibrationDeadline &&
+            OpenPreview(PreviewMode::PreviewCalibration,device)) return;
+        m_calibrationResult = "calibration_failed";
+    } else if (!m_authCalibration && ok) {
+        if (m_authBase.size() >= profile.authKey.size())
+            std::copy_n(m_authBase.end()-profile.authKey.size(),profile.authKey.size(),profile.authKey.begin());
+        m_calibrationResult = (m_authBase == m_recordBase || SaveProfile(m_authBase,m_pendingAuth)) &&
+            SaveProfile(m_recordBase,profile) ? "calibration_complete" : "calibration_failed";
+    } else {
+        m_calibrationResult = "calibration_failed";
+    }
+    OpenPreview(PreviewMode::Normal,device);
+}
+
+bool EnrollmentWizard::OpenPreview(PreviewMode mode, std::wstring device) {
     if (PrivacyWithdrawal().Read() != PrivacyWithdrawalState::None) {
         FACELOGIN_WARN(L"Enrollment camera refused: withdrawal pending or unreadable");
         return false;
@@ -107,8 +173,9 @@ bool EnrollmentWizard::StartPreview() {
     constexpr int kInitRetries = 5;
     bool webcamOk = false;
     for (int attempt = 0; attempt < kInitRetries && !webcamOk; ++attempt) {
-        webcamOk = m_webcam->Initialize(1280, 720,
-                                        Utf8ToWstr(m_config.camera_device));
+        webcamOk = mode == PreviewMode::AuthCalibration
+            ? m_webcam->Initialize(640,480,device)
+            : m_webcam->Initialize(1280,720,device);
         if (!webcamOk && attempt + 1 < kInitRetries) {
             FACELOGIN_WARN(L"Webcam init attempt %d failed — retrying", attempt + 1);
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -121,10 +188,43 @@ bool EnrollmentWizard::StartPreview() {
     }
 
     m_previewExposure.reset();
+    m_previewReview = false;
+    m_recordBase.clear();
     if (m_config.exposure_control) {
-        m_previewExposure = std::make_unique<PreviewExposure>(
-            *m_webcam, m_dataDir + L"\\camera_tune.state");
-        m_previewExposure->Begin();
+        m_recordBase = CameraRecordBase(*m_webcam,m_dataDir);
+        if (mode == PreviewMode::Automatic && !m_recordBase.empty()) {
+            m_previewBase = m_recordBase;
+            CameraProfile previous;
+            bool found = LoadProfile(m_previewBase,previous);
+            if (found && !previous.skipped) {
+                CameraProfile auth;
+                const auto& key = previous.authKey;
+                bool validKey = std::all_of(key.begin(),key.end(),[](wchar_t c) {
+                    return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f');
+                });
+                m_previewReview = previous.NeedsReview();
+                m_review = !MatchesControls(*m_webcam,previous) ||
+                    !validKey || !LoadProfile(m_dataDir+L"\\data\\camera-"+std::wstring(key.begin(),key.end()),auth)
+                    || auth.NeedsReview();
+            }
+            if (!found) {
+                device = m_webcam->DevicePath();
+                m_webcam->Shutdown();
+                if (OpenPreview(PreviewMode::AuthCalibration,device)) return true;
+                m_calibrationResult = "calibration_failed";
+                return OpenPreview(PreviewMode::Normal,device);
+            }
+        }
+        if (mode == PreviewMode::AuthCalibration || mode == PreviewMode::PreviewCalibration) {
+            m_authCalibration = mode == PreviewMode::AuthCalibration;
+            if (m_recordBase.empty() || (!m_authCalibration && m_previewBase != m_recordBase)) {
+                m_webcam->Shutdown();
+                return false;
+            }
+        } else {
+            m_previewExposure = std::make_unique<PreviewExposure>(*m_webcam,m_recordBase);
+            m_previewExposure->Begin();
+        }
     }
 
     std::wstring modelsDir = m_dataDir + L"\\models";
@@ -173,7 +273,14 @@ bool EnrollmentWizard::StartPreview() {
 
     if (m_previewExposure) m_previewExposure->Prepare(*m_onnxDetector, m_config.camera_rotation);
 
-    FACELOGIN_INFO(L"Liveness method: antispoof (mandatory) | Preview started: 1280x720");
+    if (mode == PreviewMode::AuthCalibration || mode == PreviewMode::PreviewCalibration) {
+        const auto now = std::chrono::steady_clock::now();
+        FACELOGIN_INFO(L"Calibration starting mode=%s",m_authCalibration ? L"auth" : L"preview");
+        if (m_authCalibration) m_calibrationDeadline = now + std::chrono::seconds(20);
+        m_calibration = std::make_unique<CameraCalibration>(*m_webcam,
+            m_authCalibration ? now + std::chrono::seconds(10) : m_calibrationDeadline);
+    }
+    FACELOGIN_INFO(L"Liveness method: antispoof (mandatory) | Preview started");
 
     m_previewRunning = true;
     m_frameRunning = true;
@@ -185,6 +292,8 @@ bool EnrollmentWizard::StartPreview() {
     // Single background thread: GrabFrame → JPEG encode → detect → update caches.
     // The UI thread stays completely free; JS polls the caches via GetLatest*().
     m_frameThread = std::thread([this]() {
+        const bool comReady = WebcamCaptureDS::InitializeCOM();
+        if (m_calibration && !comReady) m_calibration->Abort();
         int reinitAttempts = 0;
         unsigned long long lastCameraSequence = 0;
         // Pacing state for the loop below. Foreground: the image keeps the
@@ -195,6 +304,8 @@ bool EnrollmentWizard::StartPreview() {
         // tier kicks in.
         auto lastFaceSeen = std::chrono::steady_clock::now();
         auto nextDetectDue = lastFaceSeen;
+        auto nextLightLog = lastFaceSeen;
+        PreviewShadows shadows;
         std::optional<OnnxDetector::Detection> lastDet;
         while (m_frameRunning) {
             // Config snapshot: SetConfig replaces m_config on the UI thread
@@ -211,6 +322,7 @@ bool EnrollmentWizard::StartPreview() {
             FrameImage frame;
             unsigned long long frameSequence = 0;
             if (!m_webcam->GrabFrame(frame, &frameSequence, lastCameraSequence)) {
+                if (m_calibration && !m_calibration->CheckSource()) break;
                 // No new sequence is normal between callbacks. A graph that
                 // remains initialized but stops delivering frames is reported
                 // by GetPreviewHealth; rebuilding it belongs to the UI thread.
@@ -225,7 +337,11 @@ bool EnrollmentWizard::StartPreview() {
                                              Utf8ToWstr(cameraDevice))) {
                         FACELOGIN_INFO(L"Preview camera re-initialized (%d/3)",
                                        reinitAttempts);
-                        if (m_previewExposure) m_previewExposure->CameraReopened();
+                        if (m_previewExposure) {
+                            m_previewExposure = std::make_unique<PreviewExposure>(
+                                *m_webcam,CameraRecordBase(*m_webcam,m_dataDir));
+                            m_previewExposure->Begin();
+                        }
                         reinitAttempts = 0;
                     } else {
                         FACELOGIN_WARN(L"Preview camera re-init %d/3 failed",
@@ -265,13 +381,18 @@ bool EnrollmentWizard::StartPreview() {
             // one.
             bool detectedThisFrame = false;
             if (m_onnxDetector &&
-                (captureActive || minimized || now >= nextDetectDue)) {
+                (m_calibration || captureActive || minimized || now >= nextDetectDue)) {
                 auto det = m_onnxDetector->DetectLargestFace(frame);
                 if (det) lastFaceSeen = now;
+                if (m_calibration && m_frameRunning)
+                    m_calibration->Feed(frame,det ? &*det : nullptr);
                 if (m_previewExposure) {
+                    m_observingExposure = true;
                     m_previewExposure->Observe(frame, det ? &*det : nullptr, frameSequence,
                         *m_onnxDetector, cameraRotation,
                         [this] { return !m_frameRunning || m_capture.IsRunning(); });
+                    if (m_previewExposure->RecoveredPreview()) m_previewReview = false;
+                    m_observingExposure = false;
                 }
                 lastDet = std::move(det);
                 detectedThisFrame = true;
@@ -286,6 +407,11 @@ bool EnrollmentWizard::StartPreview() {
             // Foreground and unfocused: encode every frame for a smooth
             // preview. Minimized: encode on detection frames only — a
             // low-rate slideshow for a hidden page.
+            float rawLuma = -1;
+            if (m_previewExposure && detectedThisFrame) {
+                if (lastDet) rawLuma = FaceBoxLuma(frame,*lastDet);
+                if (lastDet || now - lastFaceSeen > kFaceHoldTime) shadows.Observe(rawLuma);
+            }
             std::string b64;
             // Scale the encoded frame was shrunk by; the overlay JSON below
             // must land in ENCODED-pixel coordinates, because js/preview.js
@@ -299,6 +425,18 @@ bool EnrollmentWizard::StartPreview() {
                 // target, never upscale) so the JS contain mapping is
                 // unchanged. The full frame still enters the cache — capture
                 // reads it at camera resolution.
+                auto encodeDisplay = [&](FrameImage& display) {
+                    shadows.Apply(display);
+                    if (rawLuma >= 0 && now >= nextLightLog) {
+                        const auto& d = *lastDet;
+                        const float shown = FaceBoxLuma(display,d.x1*encodeScale,d.y1*encodeScale,
+                                                        d.x2*encodeScale,d.y2*encodeScale);
+                        FACELOGIN_INFO(L"Preview display face raw=%.1f displayed=%.1f shadows=%d",
+                                       rawLuma,shown,shadows.Active());
+                        nextLightLog = now + std::chrono::seconds(2);
+                    }
+                    m_frameEncoder->Encode(display,b64);
+                };
                 const std::uint32_t packed =
                     m_previewEncodeSize.load(std::memory_order_relaxed);
                 const int tgtW = static_cast<int>(packed >> 16);
@@ -314,7 +452,10 @@ bool EnrollmentWizard::StartPreview() {
                         static_cast<int>(frame.nc() * scale));
                     ResizeBilinear(frame, scaled);
                     encodeScale = static_cast<float>(scale);
-                    m_frameEncoder->Encode(scaled, b64);
+                    encodeDisplay(scaled);
+                } else if (shadows.Active() || (rawLuma >= 0 && now >= nextLightLog)) {
+                    FrameImage display = frame;
+                    encodeDisplay(display);
                 } else {
                     m_frameEncoder->Encode(frame, b64);
                 }
@@ -375,12 +516,15 @@ bool EnrollmentWizard::StartPreview() {
                 }
             }
         }
+        if (m_calibration) m_calibration->Abort();
+        if (comReady) WebcamCaptureDS::ShutdownCOM();
     });
 
     return true;
 }
 
 void EnrollmentWizard::StopPreview() {
+    m_resumeAt.reset();
     m_previewRunning = false;
     m_frameRunning = false;
 
@@ -397,6 +541,7 @@ void EnrollmentWizard::StopPreview() {
 
     if (m_webcam)
         m_webcam->Shutdown();
+    m_calibration.reset();
     m_previewExposure.reset();
     // A new viewing/capture session must not consume a frame from the old graph.
     std::lock_guard<std::mutex> lock(m_frameCacheMutex);
@@ -425,16 +570,35 @@ void EnrollmentWizard::SetPreviewSize(int width, int height) {
 }
 
 std::string EnrollmentWizard::GetPreviewHealth() {
+    if (m_resumeAt) {
+        if (m_sessionLocked || m_minimized.load(std::memory_order_relaxed) ||
+            std::chrono::steady_clock::now() < *m_resumeAt)
+            return "{\"running\":false,\"paused\":true}";
+        m_resumeAt.reset();
+        StartPreview();
+    }
+    if (m_calibration && m_calibration->done) {
+        if (m_calibration->stalled) StopPreview();
+        else CompleteCalibration();
+    }
     if (!m_previewRunning) {
         const bool paused = m_sessionLocked || m_minimized.load(std::memory_order_relaxed);
         return paused ? "{\"running\":false,\"paused\":true}"
                       : "{\"running\":false,\"paused\":false}";
     }
+    const auto sourceAge = m_webcam->SourceAgeMs();
     std::lock_guard<std::mutex> lock(m_frameCacheMutex);
     const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - m_previewLastFrameAt).count();
     return "{\"running\":true,\"hasFrame\":" + std::string(m_latestFrame ? "true" : "false") +
-        ",\"frameAgeMs\":" + std::to_string(age) + "}";
+        ",\"observingExposure\":" + (m_observingExposure.load() ? "true" : "false") +
+        ",\"sourceAgeMs\":" + std::to_string(sourceAge) +
+        ",\"frameAgeMs\":" + std::to_string(age) +
+        ",\"calibration\":" + std::to_string(m_calibration ?
+            std::max(m_calibration->stage.load(),m_calibration->lightProgress.load())+1 : -1) +
+        ",\"authMode\":" + (m_authCalibration ? "true" : "false") +
+        ",\"canCalibrate\":" + (!m_recordBase.empty() && !m_capture.IsRunning() ? "true" : "false") +
+        ",\"calibrationResult\":\"" + ((m_review || m_previewReview) ? "calibration_review" : m_calibrationResult) + "\"}";
 }
 
 // ============================================================================
@@ -509,7 +673,7 @@ bool EnrollmentWizard::CaptureFaceSamples(int angleIndex) {
         FACELOGIN_WARN(L"Enrollment camera refused: withdrawal pending or unreadable");
         return false;
     }
-    if (!m_previewRunning || !m_antiSpoof || !m_onnxDetector || !m_onnxRecognizer) {
+    if (m_calibration || !m_previewRunning || !m_antiSpoof || !m_onnxDetector || !m_onnxRecognizer) {
         FACELOGIN_ERROR(L"CaptureFaceSamples refused: preview or mandatory models are unavailable");
         return false;
     }
@@ -661,7 +825,8 @@ bool EnrollmentWizard::BeginConfigSave(const std::string& json) {
         return false;
     }
 
-    const bool cameraChanged = newConfig.camera_device != m_config.camera_device ||
+    const bool cameraChanged = (m_calibration && newConfig.camera_rotation != m_config.camera_rotation) ||
+        newConfig.camera_device != m_config.camera_device ||
         newConfig.exposure_control != m_config.exposure_control;
 
     if (!SaveConfig(m_dataDir, newConfig)) {
