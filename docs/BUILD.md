@@ -61,7 +61,7 @@ node tests/i18n/check.cjs
 
 - 权限相关改动要分别在普通和提升权限的终端运行 `AclUtilTest`、`EnrollmentSupportTest`。
 - 发布 V8 前用 SYSTEM 运行 `CredentialStoreTest.exe`，再用 `--write-scope-probe <绝对路径>` 生成合成数据。复制到普通账户可读目录，由该账户用 `--reject-scope-probe <绝对路径>` 确认解密被拒绝，随后删除探针文件。
-- 完整验收需在测试机安装，由 SCM 启动服务，实测 GUI 注册、密码更新、重启后登录与解锁。服务管理见[运维手册](operations/operations.md)。
+- 相机与曝光调节见[桌面探针](modules/face-service.md#camera-probes)。完整验收需在测试机安装，由 SCM 启动服务，实测 GUI 注册、密码更新、重启后登录与解锁。服务管理见[运维手册](operations/operations.md)。
 
 ## 构建环境排障
 

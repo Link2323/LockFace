@@ -29,11 +29,17 @@ Credential Provider 和注册程序直接读取 `DataPath`，空值也回退到 
 - 每个计入帧都须通过双模型活体检测（PAD），相邻计帧至少间隔 60 ms。严格档 5 帧绑定第 1、3、5 帧，标准档 3 帧和极速档 2 帧逐帧绑定。绑定必须指向同一 SID，不能用部分结果放行。
 - 身份返回 `Retry` 时不计帧。连续重试 2 秒失败，仅接受身份后重置。无脸和持续 PAD 拒绝分别在 2.5 秒、2 秒快速失败。明确拒绝不能通过重新调曝光或重新计帧改写。
 
-### 曝光调节
+### 曝光与标定
 
-`exposure_control` 默认开启。关闭时跳过传感器控制和缓存读写，仍检查画面稳定性、断流、身份和活体。开启时在预热阶段按相机能力调节曝光和增益。首个计帧前若有人迟到入场或亮度漂移，最多纠正两次，丢弃触发帧重新采集。
+`exposure_control` 默认开启。标定只在注册端执行，锁屏只使用已验证的能力。预览和认证按设备路径、驱动、实际采集宽高、子类型、帧间隔和算法版本计算键。`data/camera-<SHA256>.profile` 存能力和偏差，`.state` 存日常曝光进度。键不明时禁用持久化；旧版、损坏或不匹配的记录不重放。详见[注册标定](windows-clients.md#预览与标定)。
 
-稳定的调节结果保存在 `DataPath` 根目录的 `camera_tune.state`。参数是否有效取决于实际亮度与稳定性，认证结果不能替代测量。USB 重连后即使参数读回正常，也需检查新帧是否欠曝。
+启动时不重放缓存。检出人脸且亮度低于 180 时先识别，即使低于 25 也一样。首帧特征提取失败或身份可重试，且下一帧亮度仍在 50～120 之外时才补救。人脸亮度达到 180，或极暗、过曝且无脸时可直接补救。
+
+首次补救才重放缓存或恢复自动曝光。自动曝光能在 1.5 秒内稳定到 50～120 时优先使用。人脸调节最多两次，无脸恢复最多一次。USB 重连后即使手动参数读回正常，仍需看新帧的实际亮度。
+
+能力格式和算法版本为 3，旧版键不会被重放。注册预览和 worker 使用相同的候选排序。进入调节流程且人脸亮度低于 50 时，只考虑当前曝光模式下验证过的背光补偿、亮度和自动曝光下可独立调节的增益。写入前核对范围、步长和原值。按预计落点与 75 的差距、响应时间、稳定时间及各项连续偏差排序。全帧平均亮度比人脸高至少 35 时提高背光补偿优先级。单项预计不足时才能选择同一模式实测过的背光补偿与亮度组合，预计超过 120 则排除。每轮最多尝试两项，撤销后须确认回到原亮度附近才能切换。认证时新帧确认无效、过亮或不能确认稳定时回退。注册预览另有[连续达标时临时保留提亮的规则](windows-clients.md)。正常结束前恢复借用的控件。已由其他应用修改的值不强制写回。强制终止进程时可能来不及恢复。厂商扩展只供离线工具读取。
+
+增益无效时跳过增益写入。运动验证不足时保持保守曝光上限。连续三次稳定测量与预期不符，只停用当前模式对应项，提示预览复核。没有响应证据时至少等 900 ms，漂移时不确认。未确认的写入在首个计帧前最多接续复核一次，复核不改硬件。参数保存依据是测量与稳定性，认证成功或失败均不能替代这些证据。切换光照后须重新评估缓存。
 
 ## 摄像头与模型
 
@@ -64,3 +70,26 @@ YUY2 和 MJPG 优先分别直连 AVI、MJPEG 解码器。直连失败时先断�
 ## 验证与计时
 
 先运行[无硬件回归](../BUILD.md#验证)，再按改动验证 Session 0、锁屏插拔和 worker 异常退出。完整耗时从凭据端发请求计到 Windows `ReportResult`。预载只计请求后的剩余等待，相机初始化与首回调、预热与检测可能重叠。历史样机主要等待相机启动和首帧，不能把各分项相加或将其当作其他设备的性能保证。
+
+<a id='camera-probes'></a>
+## 相机桌面探针
+
+在仓库根目录运行以下命令。
+
+摄像头标定可用独立桌面探针验证。以下命令只打开唯一同名的设备，运行前关闭其他占用相机的程序。替换名称即可测试其他设备。第二条检查实际采集模式与缓存键可用性，第三条按注册流程测两个模式，输出统计并恢复参数，不写正式缓存。静止阶段正对摄像头，运动阶段缓慢左右转头。仅检查静态响应时可保持不动。第四条带 `--preview` 的命令要求相机支持手动背光补偿和可读写的曝光、增益。它在 1280×720 下测量背光补偿往返，在内存中生成该项能力，再运行注册预览调节器。独立复测至少 8 帧且至少 80% 的人脸亮度落在 50～120，恢复控件成功后才返回成功。
+
+```powershell
+cmake --build build --config Release --target ExposureResponseProbe CameraCalibrationProbe
+.\build\tools\camera_lifecycle\Release\ExposureResponseProbe.exe --modes "4K USB Camera"
+.\build\tools\camera_lifecycle\Release\CameraCalibrationProbe.exe "4K USB Camera" assets\models\det_10g_gnkps.onnx
+.\build\tools\camera_lifecycle\Release\CameraCalibrationProbe.exe "4K USB Camera" assets\models\det_10g_gnkps.onnx --preview
+```
+
+对 4K USB Camera（2BDF:02B1）复测标准图像控制时，先关闭其他相机应用。以下工具只匹配该型号且要求唯一设备。每条命令都会实际打开相机，正常退出时恢复并回读原参数。将 640 改为 1280 可测录入模式。第一条实测命令比较自动与手动模式、曝光、增益、背光补偿和亮度，读取厂商扩展数据并只输出长度或变动标志。第二条实测命令检查组合和回退。最后一条需要持续左右转头。输出中的 face 为末尾 600 ms 人脸亮度中位数，-1 表示没有有效人脸。运动行单独统计 3 秒内的帧差和关键点运动。
+
+```powershell
+cmake --build build --config Release --target CameraControlProbe
+.\build\tools\camera_lifecycle\Release\CameraControlProbe.exe 640 assets\models\det_10g_gnkps.onnx
+.\build\tools\camera_lifecycle\Release\CameraControlProbe.exe 640 assets\models\det_10g_gnkps.onnx --combined
+.\build\tools\camera_lifecycle\Release\CameraControlProbe.exe 640 assets\models\det_10g_gnkps.onnx --motion
+```
