@@ -118,6 +118,6 @@ CP                    Service
 - `src/provider/pipe_client.*`
 - `src/provider/LockFaceCredential.*`
 - `src/console/EnrollmentWizard.*`
-- 本文及 `DEVELOPMENT.md` 的路由表
+- 本文
 
 至少验证：当前格式解析、含冒号密码、空 UPN、旧格式拒绝、终态后断开、客户端中途断开、超长消息处理，以及日志中没有明文密码。

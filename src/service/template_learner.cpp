@@ -281,7 +281,7 @@ void TemplateLearner::ApplySample(const LearningSample& sample) {
     // nominal angles the target is still the distance-nearest face, and a
     // frame nearly equidistant to two of the account's slots does not say
     // WHICH slot it belongs to — updating either risks cross-angle
-    // contamination (docs §3). The pose-selected path deliberately drops
+    // contamination. The pose-selected path deliberately drops
     // this gate: yaw owns slot ownership and the distance gate above is
     // evaluated against the selected slot itself.
     if (!poseSelected && eff.faceMargin < cfg.clarityMargin) {

@@ -50,7 +50,6 @@ LockFace 通过 Windows Credential Provider 完成登录，因此需要在本机
 
 | 文档 | 内容 |
 |---|---|
-| [开发导航](DEVELOPMENT.md) | 代码入口、模块边界、验证命令 |
 | [构建指南](docs/BUILD.md) | 编译、模型准备、安装包构建 |
 | [认证服务](docs/modules/face-service.md) | 认证流程与摄像头生命周期 |
 | [Windows 客户端](docs/modules/windows-clients.md) | 登录界面与人脸录入 |

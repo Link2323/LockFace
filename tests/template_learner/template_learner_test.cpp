@@ -1,6 +1,6 @@
 // Development-only test for TemplateLearner's pose-based update-target
 // selection, gate chain and per-slot learning state
-// (docs/work/in-progress/progressive-learning-v2.md §3, 2026-09-05 revision).
+// (docs/contracts/users-dat.md#learning).
 // The real worker consumes an injected clock. The repository integration
 // test separately exercises the Win32 wait and production clock.
 

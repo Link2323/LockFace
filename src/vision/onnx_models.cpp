@@ -86,7 +86,7 @@ static Ort::Env& ProcessOrtEnv() {
 // Preserve the existing environment request order. ORT 1.23.2 reuses the
 // first native OrtEnv, so this later one-thread request does not establish
 // an independent pool. Initializing MiniFAS first would also change the
-// detector/recognizer pool; see docs/sface-performance.md.
+// detector/recognizer pool.
 static Ort::Env& ProcessMiniFasOrtEnv() {
     static auto env = CreateProcessOrtEnv(1, "FaceLoginMiniFAS");
     return *env;

@@ -1010,11 +1010,9 @@ bool CredentialStore::UpdateTemplateFace(const std::wstring& sid, uint32_t faceI
     }
 
     // Swap the candidate in unconditionally, then observe the account's
-    // minimum template-pair distance (docs/work/in-progress/progressive-learning-v2.md red
-    // line 3, 2026-09-04: observation only — a rejecting sentinel's false
-    // positives wedge the whole learning channel on legacy near-pair
-    // accounts, and intra-account convergence only shrinks the acceptance
-    // region, which is the fail-safe direction).
+    // minimum template-pair distance (observation only).
+    // Rejecting close pairs would block all updates for accounts whose
+    // enrolled templates were already close before learning.
     target->embedding = newEmbedding;
     float minPairDist = -1.0f;
     uint32_t pairA = 0, pairB = 0;

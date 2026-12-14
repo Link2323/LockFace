@@ -16,12 +16,12 @@ struct AppConfig {
     int            camera_rotation        = 0;
     // SFace trial forces learning off until model-specific gates are validated.
     // Dormant R50 learning parameters below are retained only for future research.
-    // Template learning (docs/work/in-progress/progressive-learning-v2.md). Two independent
+    // Template learning (docs/contracts/users-dat.md#learning). Two independent
     // channels: ema_learning = success-path EMA fine-tune of the matched
     // template after each successful auth; failure_learning = the deferred
-    // password-labeled channel (§5 — switch exists, mechanism lands later).
+    // password-labeled channel (switch only).
     // Both off = templates are strictly read-only. Renamed from
-    // progressive_learning on 2026-09-04 (red line 7: independent switches;
+    // progressive_learning on 2026-09-04 (independent switches;
     // the legacy key is still honored on read when the new one is absent).
     bool           ema_learning           = false;
     bool           failure_learning       = false;
@@ -32,7 +32,7 @@ struct AppConfig {
     // Update distance gate: only frames matching THIS close may move a
     // template. The stored value is the CAP — the effective gate is
     // min(user's current-era same-person distance p20, cap), tracked by the
-    // service per account (docs/work/in-progress/progressive-learning-v2.md red line 1).
+    // service per account (docs/contracts/users-dat.md#learning).
     // Cap rationale (2026-09-04 final form, widened 2026-09-05 for the
     // console slider): 0.65 default keeps a margin below the 0.681 minimum
     // measured cross-angle distance while covering the YY environment-drift
@@ -59,7 +59,7 @@ struct AppConfig {
     // (the calibrated policy, binds counted frames 1/3/5), 2 = ultra-fast
     // (experimental, every frame binds). An attack must pass every counted
     // frame, so a per-frame false-accept q yields q^3 / q^5 / q^2; only the
-    // 5-frame tier is calibrated (threshold-calibration.md), 3- and 2-frame
+    // 5-frame tier is calibrated (docs/modules/face-service.md), 3- and 2-frame
     // tiers share the configured PAD threshold (default 0.28). The legacy bool key
     // fast_unlock (2026-09-13) is honored on read when this key is absent:
     // true→3, false→5 — a recorded choice never silently shifts tier.

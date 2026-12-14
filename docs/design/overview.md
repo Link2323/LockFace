@@ -1,6 +1,6 @@
 # LockFace 设计概览
 
-LockFace 是面向 Windows 的人脸登录应用，通过 Credential Provider 接入登录与锁屏界面。本文只概述组件和安全边界；任务入口见 [`DEVELOPMENT.md`](../../DEVELOPMENT.md)，运行细节见 [`face-service.md`](../modules/face-service.md) 与 [`windows-clients.md`](../modules/windows-clients.md)，构建和运维分别见 [`BUILD.md`](../BUILD.md) 与 [`operations.md`](../operations/operations.md)。
+LockFace 是面向 Windows 的人脸登录应用，通过 Credential Provider 接入登录与锁屏界面。本文只概述组件和安全边界。运行细节见 [`face-service.md`](../modules/face-service.md) 与 [`windows-clients.md`](../modules/windows-clients.md)，构建和运维分别见 [`BUILD.md`](../BUILD.md) 与 [`operations.md`](../operations/operations.md)。
 
 ## 组件
 
@@ -12,7 +12,7 @@ LockFace 是面向 Windows 的人脸登录应用，通过 Credential Provider �
 | `LockFaceConsole.exe` | 管理注册信息和设置，通过命名管道通知服务重载。 |
 | `LockFaceSetup.exe` | 安装和卸载，不参与运行时认证。 |
 
-核心实现使用 C++20、ONNX Runtime 和 Windows API；安装器使用 Go/Wails 与 Vue，注册界面使用 WebView2。认证模型、数据版本和阈值状态以 [`face-service.md`](../modules/face-service.md) 及 [`sface-trial.md`](../work/completed/sface-trial.md) 为准。
+核心实现使用 C++20、ONNX Runtime 和 Windows API；安装器使用 Go/Wails 与 Vue，注册界面使用 WebView2。认证模型、数据版本和阈值状态以 [`face-service.md`](../modules/face-service.md) 为准。
 
 ## 安全边界
 
@@ -25,4 +25,4 @@ LockFace 是面向 Windows 的人脸登录应用，通过 Credential Provider �
 
 本地账户和 Microsoft 账户（MSA）支持注册与登录。注册端的会话身份来源与回退约束见 [Windows 客户端：账号身份](../modules/windows-clients.md#账号身份)。域账户目前没有正式验证，不承诺支持。
 
-本地账户使用 `COMPUTERNAME\Username`，MSA 使用 UPN 交给 Windows 认证包。模型切换后的数据库兼容与重录要求见 [`users.dat 契约`](../contracts/users-dat.md) 和 [`SFace 试用说明`](../work/completed/sface-trial.md)。
+本地账户使用 `COMPUTERNAME\Username`，MSA 使用 UPN 交给 Windows 认证包。模型切换后的数据库兼容与重录要求见 [`users.dat 契约`](../contracts/users-dat.md)。

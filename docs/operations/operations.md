@@ -1,28 +1,12 @@
 # LockFace 运维手册
 
-本文件覆盖**运行环境要求**与**故障排查**,与 [`docs/BUILD.md`](../BUILD.md)(怎么构建)互补。任务/文件入口见 [`DEVELOPMENT.md`](../../DEVELOPMENT.md),协议契约见 [`docs/contracts/`](../contracts/)。
-
----
-
-## 一、系统要求
-
-- Windows 10 21H2+ / Windows 11
-- x64 处理器
-- USB 摄像头（或内置摄像头），支持 1280×720 分辨率
-- 管理员权限（用于安装、注册COM组件、服务管理）
-- WebView2 运行时（Windows 11 内置，Windows 10 自动安装）
-- Visual C++ 运行库**随安装包自带**（安装目录内的 `msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`），无需单独安装；若这些文件被杀毒软件删除或隔离，服务与控制台会启动失败
-- **Smart App Control（智能应用控制）需关闭**——Windows 11 新装机可能默认开启，它会拦截本产品未签名的运行时 DLL（如 `libprotobuf.dll`），服务进程启动即被终止、无法写任何日志。关闭入口：Windows 安全中心 → 应用和浏览器控制 → 智能应用控制 → 关闭（注意关闭后不可重新开启）。安装器在服务启动失败时会查询代码完整性事件，检测到拦截会直接报出被拦文件名
-
----
-
-## 二、故障处理
+Windows 10 21H2+ 或 Windows 11 x64，需支持 1280×720 的摄像头及 WebView2 Runtime。安装和管理服务需要管理员权限。VC++ 运行库随包部署。
 
 **升级兼容性**　当前服务仅支持 V8/SFC1。旧版主库或备份会阻止服务启动，覆盖安装时会触发安装器回滚流程。若日志显示不支持的数据库版本，请保留原文件，使用 Windows 密码登录。卸载会删除 LockFace 用户数据，不能用作保留录入的升级方式。
 
-### 2.1 日志文件
+## 先查日志
 
-默认安装下，所有日志位于**安装目录**下 `%ProgramFiles%\LockFace\log\`（即注册表 `HKLM\SOFTWARE\LockFace\DataPath` 指向的目录，安装器默认把 DataPath 设为安装目录本身）：
+查看 `HKLM\SOFTWARE\LockFace` 的 `DataPath`，默认日志在 `%ProgramFiles%\LockFace\log\`。按同一时间段对照以下 UTF-8 日志。非默认目录见[路径规则](../modules/face-service.md#data-path)。
 
 | 日志文件 | 来源 |
 |---|---|
@@ -31,42 +15,27 @@
 | `credential_provider.log` | 登录界面组件 |
 | `console.log` | 注册控制台 |
 
-> 日志文件为 **UTF-8（无 BOM）**，记事本、`grep`、PowerShell 可直接读取。
+## 常见问题
 
-> 若日志不在默认位置，先检查 `HKLM\SOFTWARE\LockFace\DataPath`。该值为空时，生产服务使用服务 EXE 所在目录；注册控制台、登录组件及未指定目录的开发服务回退到 `%ProgramData%\LockFace`。日志均位于相应目录的 `log` 子目录。
+| 现象 | 检查步骤 |
+|---|---|
+| 服务启动失败或报 1053 | 检查同目录的 DLL、数据库版本与目录权限。若未生成服务日志，查 Windows 事件、代码完整性与安全软件记录，核实安装包来源和拦截原因。 |
+| 崩溃后没有恢复 | 用 `sc.exe qfailure LockFaceService` 核对 SCM 恢复设置，检查已安装版本和服务事件。 |
+| 锁屏无磁贴或一直加载 | 确认已录入、组件已注册且未禁用。对照服务预载日志与 worker 的模型加载或 SHA-256 错误，校验失败时恢复匹配版本的模型。 |
+| 锁屏立即亮灯 | 预载阶段不打开相机。核对认证请求时间、已部署版本及其他应用占用。 |
+| 无画面或冻结 | 记录时间，检查设备管理器、所选设备、驱动和占用。依次核对源回调、预览缓存和页面解码，区分断流与界面停刷。指定设备缺席时不会换机。 |
+| 识别失败 | 对照 `face luma`、`closest identity distance` 和活体结果。检查光线、遮挡和距离。重连后即使参数读回正常，也要观察实际画面。 |
+| 人脸通过但 Windows 拒绝 | 检查密码是否已变更，按[账户类型](../modules/windows-clients.md#账号身份)核对 UPN 或域和用户名。 |
+| 密码输入被打断 | 核对已部署的 Credential Provider 版本，复查失败后是否重枚举，以及切换磁贴时是否取消认证。 |
 
-### 2.2 常见问题
-
-| 问题 | 可能原因 | 解决方法 |
-|---|---|---|
-| 锁屏后短暂显示“正在加载模型” | 锁屏预加载尚未完成或锁屏事件延迟 | 认证请求会兜底等待；检查 `Model load requested: session lock` 与 `Authentication worker ready` 日志间隔 |
-| 服务启动失败 | 缺少运行时 DLL | 安装时确保 DLL 与 EXE 同目录 |
-| 安装时报 `start service: 1053` 且 `service.log` 一行未写 | 进程在 `main()` 前被终止或文件被删：Smart App Control/代码完整性拦截未签名 DLL（`Microsoft-Windows-CodeIntegrity/Operational` 事件 3076/3077），或杀毒软件隔离/删除载荷文件（含随包的 VC++ 运行库 DLL，Windows Defender 事件 1116/1117，第三方杀软查其隔离区） | 新版安装器会先检测 CodeIntegrity 与 Defender 事件并在报错中直接指明被拦文件；确认原因后关闭智能应用控制/恢复并允许被隔离文件（或加排除项），再重新运行安装程序 |
-| 服务进程崩溃后磁贴显示"人脸登录服务不可用"且不自愈 | 旧版安装器安装的服务未配置恢复动作 | 新版安装器已配置失败自动重启（崩溃后 5 秒内由 SCM 拉起）；用新版安装器覆盖安装一次即生效，或重启机器 |
-| 锁屏不显示磁贴 | 未注册或已禁用 / 无注册用户 | 检查注册表 Disabled 键值，确认已录入人脸 |
-| 识别率低 | 光照、距离或注册样本质量不匹配 | 在与注册相近的光线和距离下重试。查看 `service.log` 的 `closest identity distance` 与阈值；查看 `auth_worker.log` 的 `face luma`，持续低于 50 时检查相机朝向和遮挡。当前 SFace 阈值仍处于试用阶段，见 [`SFace 试用说明`](../work/completed/sface-trial.md)。 |
-| 摄像头不工作 | Session 0 权限、相机占用或驱动错误 | 检查 `auth_worker.log` 的 DirectShow 相机初始化错误，并关闭占用相机的程序 |
-| 人脸失败后密码输入被打断 | 部署了会在失败后重新枚举的旧 Credential Provider | 核对已部署 DLL；按任意键/点击即重试，会记录 `Terminal failure shown in-place; passive retry re-armed`——监听严格限定本磁贴选中期间，切到密码磁贴即停止 |
-| 锁屏后摄像头指示灯立即点亮 | 旧版服务、其他应用占用摄像头，或 worker 收到异常早到的认证请求 | 当前版本没有摄像头预热开关；核对已部署 EXE 哈希和 `auth_worker.log`，正常顺序必须先 ready，收到认证后才初始化相机 |
-| 多次锁屏后内存或句柄持续增长 | 旧服务 EXE 仍在运行，或 worker 没有退出 | 确认每轮成功后 `service.log` 有 `Authentication worker timing ... cleanup=...`，任务管理器无遗留 `LockFaceService.exe -auth-worker`，并比较父 `service.log` 的 worker-ready 资源值；根因与验收数据见 [`auth-worker-migration-completion.md`](../work/completed/auth-worker-migration-completion.md) |
-| 人脸通过后 Windows 拒绝登录 | Windows 账户名或凭据不匹配 | MSA 使用 UPN、本地账户使用 `COMPUTERNAME\Username`；检查当前账户身份，必要时重新注册。数据库兼容规则见 [`users.dat 契约`](../contracts/users-dat.md)。 |
-
-### 2.3 worker 与 DirectShow 诊断
-
-父服务和 worker 分开记录日志。正常流程应满足：
+## worker 与相机诊断
 
 1. `service.log` 出现 `Authentication worker ready in ... ms`；此时默认配置尚未打开摄像头。
 2. 收到认证请求后，`auth_worker.log` 才出现相机初始化和认证处理记录。
 3. 成功时，`service.log` 出现 `Credentials sent ...`，随后是 `Authentication worker timing ...`。
 4. 解锁后任务管理器中只有父 `LockFaceService.exe`，不存在命令行带 `-auth-worker` 的进程。
 
-worker 在启动、模型、相机、协议或超时阶段失败时应返回错误，并保留密码登录。若 worker 留存，确认已部署当前服务版本，再检查是否存在 `-auth-worker` 进程及服务资源记录是否持续增长。
-
-模型 SHA 不匹配时，`auth_worker.log` 会记录模型名及哈希不匹配；认证按失败处理。恢复正确模型后再次锁屏重试。模型校验细节见 [`face-service.md`](../modules/face-service.md)。
-
-DirectShow 是唯一相机实现。保存配置后通过注册控制台触发重载，或重启服务再锁屏。
-
-开发机可先用以下命令隔离驱动问题，不能把它当作 Session 0 认证结论：
+若内存或句柄持续增长，对比多轮 worker 就绪时的父服务资源和回收日志。开发机可运行以下测试隔离驱动问题，再在 Session 0 实测。
 
 ```powershell
 .\build\tools\camera_lifecycle\Release\CameraLifecycleTest.exe --mode child --cycles 100 --settle-ms 500

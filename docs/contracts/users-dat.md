@@ -56,7 +56,10 @@ DPAPI 可能容忍 blob 后多余字节，因此密文长度也放入受保护 h
     nominalPitch: float                // 角度槽标称 pitch（度）
 ```
 
-`nominalYaw`/`nominalPitch` 是录入时的**姿态目标**（`EnrollmentWizard` 的 `kAngleTargets`：正面 0/0、左转 +30/0、右转 −30/0），不是实测均值——固定目标保证三个角度槽的 ±25° 学习锥（[渐进式学习方案](../work/in-progress/progressive-learning-v2.md) §3）互不重叠，即使用户转角不足。合法值域 ±90°；无效哨兵 `1000.0f` 表示"无角度信息"，未传角度的内存构造携带它；序列化按原值往返（锥门对其放行）。
+`nominalYaw` 和 `nominalPitch` 保存姿态目标。正面为 0/0、左转 +30/0、右转 −30/0，合法值域 ±90°。无角度时用 `1000.0f`，序列化按原值往返。
+
+<a id="learning"></a>
+**模板学习**仅在启用时适用。姿态有效且存在标称角时，按最接近探针的标称 yaw 选择更新槽，再检查该槽的距离和角度。相邻槽的 ±25° 范围有重叠，yaw 和 pitch 偏差都须小于半角。缺少姿态信息时按[学习器](../../src/service/template_learner.cpp)的回退规则处理。各角度独立更新，不改变认证时按距离匹配的规则。当前 SFace 禁用学习。
 
 当前写入上限：
 
@@ -111,13 +114,17 @@ HKCU 待办仍由注册端管理：服务无法连接时，下次启动注册程
 5. 多账号时执行最佳/次佳比门控；单账号不执行 ratio 拒绝。
 6. 成功后才解密密码；使用后立即清零。
 
-128 维 SFace 试用阈值由 `EmbeddingThresholdForDim` 再次收口。具体数值和标定依据见 [历史阈值标定](../work/completed/threshold-calibration.md) 与 [`docs/modules/face-service.md`](../modules/face-service.md)。
+128 维 SFace 的阈值由 `EmbeddingThresholdForDim` 限制。见[匹配与活体标定范围](../modules/face-service.md#当前关键值)。
 
 ## 消费者与兼容风险
 
 - `LockFaceService`：完整加载、匹配、保存
 - `LockFaceConsole`：通过经验证的服务请求注册、追加、删除、重命名与身份更新；仅获得本人账户元数据，不读写磁盘库
 - Credential Provider：只读 header（仅接受 V8/SFC1）判断是否显示磁贴
+
+## 恢复模板的性能基准
+
+`build/tests/credential_store/Release/CredentialStoreTest.exe --benchmark-unseal` 测量密文快照已加载后的恢复与清零。2026-10-27 在交互用户下以 5 个合成账户、15 条模板运行 1,000 轮，中位数 0.287 ms，P95 为 0.313 ms。结果不含磁盘、模型、相机、IPC 或密码解密，不能推算 SYSTEM 锁屏端到端耗时。
 
 ## 修改检查表
 
@@ -127,6 +134,6 @@ HKCU 待办仍由注册端管理：服务无法连接时，下次启动注册程
 - `src/provider/LockFaceProvider.cpp` 的 header 读取
 - `src/console/EnrollmentWizard.*`
 - 安装/升级/卸载是否保留或清除用户数据
-- 本文和 `DEVELOPMENT.md`
+- 本文
 
 验证至少覆盖：空数据库、不支持的版本拒绝、V4–V7 拒绝且保留原文件、V8 模型标识和标称角往返、备份校验和孤立临时文件清理、多脸、密码 blob 长度、上限、截断/异常长度、删除最后一张脸、保存后重载、不同 embedding 维度，以及 DPAPI 解密失败。

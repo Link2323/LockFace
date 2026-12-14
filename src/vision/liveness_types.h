@@ -11,10 +11,9 @@ namespace facelogin {
 // user-facing default since 2026-10-24, previously the opt-in fast-unlock
 // mode. The ultra-fast tier (2) counts two frames, every frame binding.
 // Both reduced tiers are user-facing speed/security trade-offs, NOT
-// calibration results (docs/work/completed/threshold-calibration.md is
-// five-frame; neither 3- nor 2-frame mode was recalibrated and both keep
-// the same configured per-frame threshold, default 0.28). An attack must pass every counted
-// frame, so per-frame false-accept q yields q^5 / q^3 / q^2.
+// calibration results. Only five-frame attempts were calibrated. All tiers
+// share the per-frame threshold (default 0.28). Adjacent frames may be
+// correlated, so single-frame error rates cannot predict attempt-level risk.
 inline int AntiSpoofCheckCount(int unlockFrames) {
     return (unlockFrames == 5 || unlockFrames == 2) ? unlockFrames : 3;
 }

@@ -35,6 +35,6 @@ For a locally running service, place the canonical files under
 `<DataPath>\models`. The production installer normally sets `DataPath` to the
 installation directory. The production service trusts its EXE directory;
 services running from a development directory use the development allowlist.
-Client fallback paths differ; see [`DEVELOPMENT.md`](../../DEVELOPMENT.md#sec-paths).
+Client fallback paths differ; see [path resolution](../../docs/modules/face-service.md#data-path).
 Both `MiniFASNetV2.onnx` and `MiniFASNetV1SE.onnx` are required for production
 PAD.

@@ -50,7 +50,7 @@ Browse [native modules](src/), the [enrollment UI](web/), the [installer](instal
 
 | Document | Contents |
 |---|---|
-| [Development navigation](DEVELOPMENT.md) (in Chinese) | code entry points, module boundaries, verification commands |
+| [Architecture](docs/design/overview.md) (in Chinese) | components and security boundaries |
 | [Build guide](docs/BUILD.md) (in Chinese) | compiling, model preparation, building the installer |
 | [Authentication service](docs/modules/face-service.md) (in Chinese) | authentication flow and camera lifecycle |
 | [Windows clients](docs/modules/windows-clients.md) (in Chinese) | lock screen and enrollment |

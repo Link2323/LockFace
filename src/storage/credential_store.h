@@ -141,8 +141,8 @@ public:
                             const std::vector<float>& newEmbedding);
 
     // Observation threshold for template-pair spacing (min measured
-    // cross-angle same-person distance 0.681, docs/threshold-calibration.md
-    // appendix). Only used for logging since the 2026-09-04 revision.
+    // cross-angle same-person distance 0.681 on the historical R50 sample).
+    // Logging only, not an SFace acceptance threshold.
     static constexpr float kCrossAngleSentinelDist = 0.68f;
 
     // Remove an account entirely (equivalent to deleting all of its faces).
