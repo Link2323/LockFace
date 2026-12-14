@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -214,8 +216,8 @@ func SelfDelete(exePath string) error {
 	return cmd.Start()
 }
 
-// StartProgram launches a GUI program detached: Start() returns immediately,
-// the child outlives the installer. The child inherits the installer's
+// StartProgram launches the enrollment console and hands off the foreground
+// before the finish page quits. The child inherits the installer's
 // elevated token, so the enrollment console opens without its own UAC prompt.
 //
 // Wails's go-webview2 leaves the WEBVIEW2_* env vars set to EMPTY strings in
@@ -242,5 +244,38 @@ func StartProgram(path string) error {
 		clean = append(clean, kv)
 	}
 	cmd.Env = clean
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer cmd.Process.Release()
+	foregroundConsole(uint32(cmd.Process.Pid))
+	return nil
+}
+
+func foregroundConsole(pid uint32) {
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	find := user32.NewProc("FindWindowExW")
+	class, _ := windows.UTF16PtrFromString("LockFaceWv2Wnd")
+	// ShowWindow may already have activated the console. Also respect a
+	// switch to another app, and never hold up setup indefinitely on startup.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		var owner uint32
+		windows.GetWindowThreadProcessId(windows.GetForegroundWindow(), &owner)
+		if owner != windows.GetCurrentProcessId() {
+			return
+		}
+		var hwnd uintptr
+		for {
+			hwnd, _, _ = find.Call(0, hwnd, uintptr(unsafe.Pointer(class)), 0)
+			if hwnd == 0 {
+				break
+			}
+			var child uint32
+			windows.GetWindowThreadProcessId(windows.HWND(hwnd), &child)
+			if child == pid && windows.IsWindowVisible(windows.HWND(hwnd)) {
+				user32.NewProc("SetForegroundWindow").Call(hwnd)
+				return
+			}
+		}
+	}
 }
