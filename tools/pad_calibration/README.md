@@ -26,7 +26,7 @@ excludes model initialization and the shared SCRFD detector.
 Download the pinned production models and verify their GitHub Release hashes:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\download_minifas_models.ps1
+powershell -ExecutionPolicy Bypass -File scripts\models\download_minifas_models.ps1
 ```
 
 The files come from the Apache-2.0 licensed
@@ -53,12 +53,12 @@ $csv = 'pad-calibration\pilot.csv'
   --session p01_d1_screen_phone --condition phone_brightness_100_front `
   --output $csv --count 50 --models assets\models
 
-python scripts\analyze_pad_calibration.py $csv --split tune
+python scripts\models\analyze_pad_calibration.py $csv --split tune
 
 # Analyze the same rows with each individual model score.
-python scripts\analyze_pad_calibration.py $csv --score-column minifas_v2_score
-python scripts\analyze_pad_calibration.py $csv --score-column minifas_v1se_score
-python scripts\analyze_pad_calibration.py $csv --score-column minifas_ensemble_score
+python scripts\models\analyze_pad_calibration.py $csv --score-column minifas_v2_score
+python scripts\models\analyze_pad_calibration.py $csv --score-column minifas_v1se_score
+python scripts\models\analyze_pad_calibration.py $csv --score-column minifas_ensemble_score
 ```
 
 The analyzer rejects a threshold unless both frame-level and complete
@@ -77,7 +77,7 @@ CSV captured before this tool was promoted to production, analyze the identical
 historical fusion column explicitly:
 
 ```powershell
-python scripts\analyze_pad_calibration.py $csv `
+python scripts\models\analyze_pad_calibration.py $csv `
   --score-column minifas_ensemble_score --fixed-threshold 0.281
 ```
 

@@ -6,7 +6,7 @@ import (
 )
 
 // payloadManifestTxt is the single payload allow-list, shared with
-// scripts/build_installer.ps1 (which reads this file from disk) — see
+// scripts/packaging/build_installer.ps1 (which reads this file from disk) — see
 // payload_manifest.txt itself for the format.
 //
 //go:embed payload_manifest.txt

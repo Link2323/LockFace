@@ -14,7 +14,7 @@
 
 ## 构建与打包
 
-- 按[构建指南](docs/BUILD.md)操作。打包优先用 `scripts/build_installer.ps1`，版本同步用 `scripts/bump_version.ps1`。
+- 按[构建指南](docs/BUILD.md)操作。打包优先用 `scripts/packaging/build_installer.ps1`，版本同步用 `scripts/packaging/bump_version.ps1`。
 - 修改源文件，通过构建工具重新生成产物。
 - 默认复用[现有模型](assets/models/README.md)，仅在新克隆缺模型、哈希校验失败或明确要求升级时下载。依赖或模型变更须同步来源、许可和随包声明。
 - 清理本次验证和下载的临时文件，保留正式 `build/` 输出。

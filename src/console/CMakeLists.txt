@@ -96,7 +96,7 @@ if(NOT EXISTS "${WEBVIEW2_LOADER_STATIC_LIB}")
         "WebView2LoaderStatic.lib is missing (restore once from NuGet):
 "
         "  powershell -ExecutionPolicy Bypass -File "
-        "${CMAKE_SOURCE_DIR}/scripts/restore_webview2.ps1")
+        "${CMAKE_SOURCE_DIR}/scripts/dev/restore_webview2.ps1")
 endif()
 
 # Link WebView2 loader static library
@@ -127,7 +127,7 @@ set_target_properties(LockFaceConsole PROPERTIES
 # exact go:embed patterns make an incomplete model set a hard build failure.
 add_custom_command(TARGET LockFaceConsole POST_BUILD
     COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
-            "${CMAKE_SOURCE_DIR}/scripts/stage_licenses.ps1"
+            "${CMAKE_SOURCE_DIR}/scripts/licenses/stage_licenses.ps1"
     COMMAND ${CMAKE_COMMAND} -E make_directory
             "${CMAKE_SOURCE_DIR}/installer/LockFaceSetup/resources/models"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

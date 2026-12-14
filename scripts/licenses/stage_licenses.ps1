@@ -3,7 +3,7 @@
 # inside the slim uninstaller without depending on the deployment payload.
 param()
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $setup = Join-Path $root 'installer/LockFaceSetup'
 $copies = @(
     @{ source = 'LICENSE'; name = 'LICENSE.txt' },

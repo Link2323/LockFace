@@ -552,7 +552,7 @@ int wmain(int argc, wchar_t* argv[]) {
     const fs::path v2Path = padDir / L"MiniFASNetV2.onnx";
     const fs::path v1SePath = padDir / L"MiniFASNetV1SE.onnx";
     if (fs::file_size(v2Path) != 1743581 || fs::file_size(v1SePath) != 1742335) {
-        std::wcerr << L"PAD model size mismatch; run scripts\\download_minifas_models.ps1\n";
+        std::wcerr << L"PAD model size mismatch; run scripts\\models\\download_minifas_models.ps1\n";
         return 7;
     }
     const auto v2Hash = FileSha256(v2Path);
@@ -560,7 +560,7 @@ int wmain(int argc, wchar_t* argv[]) {
     if (!v2Hash || !v1SeHash || *v2Hash != kMiniV2Sha256 ||
         *v1SeHash != kMiniV1SeSha256) {
         std::wcerr << L"PAD model SHA-256 mismatch; run "
-                      L"scripts\\download_minifas_models.ps1\n";
+                      L"scripts\\models\\download_minifas_models.ps1\n";
         return 7;
     }
     if (!miniV2.Initialize(v2Path.wstring(), 2.7f) ||

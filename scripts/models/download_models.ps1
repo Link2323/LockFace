@@ -8,9 +8,9 @@
 # becomes a release input.
 
 param(
-    [string]$ModelsDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'assets\models'),
+    [string]$ModelsDir = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'assets\models'),
     [string]$PythonExe = 'python',
-    [string]$CalibImages = (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\threshold_calibration\data\lfw_subset')
+    [string]$CalibImages = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'tools\threshold_calibration\data\lfw_subset')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -132,7 +132,7 @@ else {
 
     # 2. Quantize in place to the release INT8 artifact.
     Write-Host "[QUANTIZE] $($detectorFp32.Name) -> $($detectorInt8.Name)" -ForegroundColor Yellow
-    $quantizer = Join-Path $PSScriptRoot '..\tools\threshold_calibration\quantize_scrfd.py'
+    $quantizer = Join-Path $PSScriptRoot '..\..\tools\threshold_calibration\quantize_scrfd.py'
     & $PythonExe $quantizer --model $detectorFp32Path --output $detectorPath
     if ($LASTEXITCODE -ne 0) {
         throw "SCRFD quantization failed with exit code $LASTEXITCODE. Pass -CalibImages to point at a folder of real face photos (one subdir per person)."

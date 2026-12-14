@@ -1,7 +1,7 @@
 ﻿# One-command product installer build. Development tests and diagnostics
 # are built/run separately; they are never part of this packaging pipeline.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_installer.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/packaging/build_installer.ps1
 #
 #   1. incremental CMake build of the three product targets (serial)
 #   2. stage product binaries + the 5 vcpkg runtime DLLs + 3 app-local CRT
@@ -56,7 +56,7 @@ if ($PSVersionTable.PSEdition -eq "Desktop") {
 }
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
-$root = Split-Path $PSScriptRoot -Parent
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $inst = Join-Path $root "installer/LockFaceSetup"
 $res = Join-Path $inst "resources"
 $scriptStart = Get-Date
@@ -122,7 +122,7 @@ Step "2/5 stage binaries + slim uninstaller" {
             throw "npm ci failed (exit $LASTEXITCODE). The build host must allow npm/Node child processes and cache writes; a sandbox spawn EPERM requires host execution permission."
         }
     } finally { Pop-Location }
-    & (Join-Path $PSScriptRoot "update_third_party_notices.ps1")
+    & (Join-Path $root "scripts/licenses/update_third_party_notices.ps1")
     # Provider DLL builds to src/provider/Release; everything else to
     # src/service/Release — do NOT glob *.dll (that dir also holds build-tree
     # noise outside the runtime closure).

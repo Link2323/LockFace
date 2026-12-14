@@ -16,7 +16,7 @@ truth.
 Populate missing ignored models with:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\download_models.ps1
+powershell -ExecutionPolicy Bypass -File scripts\models\download_models.ps1
 ```
 
 The detector's publisher declares Apache-2.0 for the specific weights. Its
@@ -25,7 +25,7 @@ record are documented in [model-licenses.md](../../docs/model-licenses.md).
 The SFace model-directory Apache-2.0 declaration and weight provenance are archived in [third_party/models/sface/](../../third_party/models/sface/provenance.json). Historical R50 weights may remain locally for offline comparison but are not runtime or installer inputs.
 The downloader pins the upstream SCRFD/SFace revisions and raw SHA-256 values,
 normalizes the exports and verifies the final SHA-256 of all four files. SFace
-normalization uses `scripts/normalize_sface_export.py` to remove initializer
+normalization uses `scripts/models/normalize_sface_export.py` to remove initializer
 graph inputs only; the verified upstream and runtime hashes are recorded in
 its provenance. Do not put raw upstream exports in this directory.
 Normalization requires Python with `onnx` and `numpy` installed

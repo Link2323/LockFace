@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "npm run check:i18n && powershell -NoProfile -ExecutionPolicy Bypass -File ../../../scripts/stage_licenses.ps1",
+    "prebuild": "npm run check:i18n && powershell -NoProfile -ExecutionPolicy Bypass -File ../../../scripts/licenses/stage_licenses.ps1",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "check:i18n": "node ../../../tests/i18n/check.cjs"

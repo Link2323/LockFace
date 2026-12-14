@@ -6,8 +6,8 @@
 # docs/BUILD.md points here instead of repeating the curl/unzip commands.
 #
 # Usage (from the repository root):
-#   powershell -ExecutionPolicy Bypass -File scripts\restore_webview2.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts\restore_webview2.ps1 -Version 1.0.3124.44
+#   powershell -ExecutionPolicy Bypass -File scripts\dev\restore_webview2.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\dev\restore_webview2.ps1 -Version 1.0.3124.44
 #
 # Idempotent: exits 0 immediately when the library is already present.
 param(
@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $libDir = Join-Path $root "third_party\webview2\lib"
 $target = Join-Path $libDir "WebView2LoaderStatic.lib"
 

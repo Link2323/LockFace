@@ -2,7 +2,7 @@
 #   in git    : CMakeLists.txt project(VERSION), wails.json Info, main.go appVersion
 #   disk-only : installer/LockFaceSetup/build/windows/info.json (gitignored)
 #
-#   powershell -ExecutionPolicy Bypass -File scripts/bump_version.ps1 1.8.1-multi-angle
+#   powershell -ExecutionPolicy Bypass -File scripts/packaging/bump_version.ps1 1.8.1-multi-angle
 #   add -Dry to preview every replacement without writing.
 #
 # Numeric part (x.y.z) goes into exe/registry version resources; the -suffix
@@ -22,7 +22,7 @@ if ($Version -notmatch '^(?<num>\d+\.\d+\.\d+)(?:-(?<suf>[A-Za-z0-9.-]+))?$') {
 }
 $num = $Matches['num']
 $display = if ($Matches['suf']) { "$num-$($Matches['suf'])" } else { $num }
-$root = Split-Path $PSScriptRoot -Parent
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 function Update-File {
     param([string]$Path, [object[]]$Rules)
@@ -72,5 +72,5 @@ Update-File "installer/LockFaceSetup/build/windows/info.json" @(
 Write-Host ""
 Write-Host "notes:"
 Write-Host "  - info.json is gitignored (disk-only); the other 3 changes are committable."
-Write-Host "  - run scripts/build_installer.ps1 to bake the new version into the binaries/installer."
+Write-Host "  - run scripts/packaging/build_installer.ps1 to bake the new version into the binaries/installer."
 Write-Host "  - release tag: $display (no v prefix; push tags to the fork only)."

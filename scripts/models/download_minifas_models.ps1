@@ -1,5 +1,5 @@
 param(
-    [string]$Destination = (Join-Path (Split-Path -Parent $PSScriptRoot) 'assets\models')
+    [string]$Destination = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'assets\models')
 )
 
 $ErrorActionPreference = 'Stop'

@@ -17,7 +17,7 @@ import (
 
 // Locks the payload.zip contract: the embedded zip must expose the same
 // fs.FS view as the old uncompressed embed (explicit directory entries with
-// the "resources/..." prefix — scripts/make_payload.ps1 uses .NET ZipFile
+// the "resources/..." prefix — scripts/packaging/make_payload.ps1 uses .NET ZipFile
 // precisely because Compress-Archive writes no directory entries and would
 // break ReadDir), and its contents must match the payload allow-list
 // (internal/payload_manifest.txt) file for file — the same list the

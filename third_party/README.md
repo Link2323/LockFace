@@ -38,7 +38,7 @@ graph observations and inferred training attribution.
 after dependency upgrades with:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/update_third_party_notices.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/licenses/update_third_party_notices.ps1
 ```
 
 Generation reads the actual CMake vcpkg install tree, Windows production Go

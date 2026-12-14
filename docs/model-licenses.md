@@ -21,7 +21,7 @@
 | `MiniFASNetV2.onnx` | [yakhyo 的 weights 发布](https://github.com/yakhyo/face-anti-spoofing/releases/tag/weights)，同名 ONNX | 直接下载及哈希核验，无本地权重转换 | [yakhyo LICENSE](https://github.com/yakhyo/face-anti-spoofing/blob/main/LICENSE)、[MiniVision 上游 LICENSE](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing/blob/master/LICENSE) |
 | `MiniFASNetV1SE.onnx` | 同上，同名 ONNX | 直接下载及哈希核验，无本地权重转换 | 同上 |
 
-上述文件分别提供人脸检测/五关键点、128 维 SFace 人脸识别、2.7× 裁剪活体检测和 4.0× 裁剪活体检测。LockFace 的原始下载与处理事实源为 `scripts/download_models.ps1`、`scripts/normalize_scrfd_export.py`、`scripts/normalize_sface_export.py`、`scripts/download_minifas_models.ps1` 及 `tools/threshold_calibration/quantize_scrfd.py`。
+上述文件分别提供人脸检测/五关键点、128 维 SFace 人脸识别、2.7× 裁剪活体检测和 4.0× 裁剪活体检测。LockFace 的原始下载与处理事实源为 `scripts/models/download_models.ps1`、`scripts/models/normalize_scrfd_export.py`、`scripts/models/normalize_sface_export.py`、`scripts/models/download_minifas_models.ps1` 及 `tools/threshold_calibration/quantize_scrfd.py`。
 
 ## 检测模型的来源核对
 
@@ -51,6 +51,6 @@
 
 ## 更新要求
 
-SFace 原始上游文件为 38696353 字节，SHA-256 `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`。`scripts/normalize_sface_export.py` 只清理重复权重输入并固定衍生哈希；发布说明已注明这一修改。历史离线对照使用 3,620 个输入和一个三角度账户，两版模型的接受判定、身份与胜出角度均一致。该结果仅覆盖本批样本。当前数据库兼容性见[存储契约](contracts/users-dat.md)。
+SFace 原始上游文件为 38696353 字节，SHA-256 `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`。`scripts/models/normalize_sface_export.py` 只清理重复权重输入并固定衍生哈希；发布说明已注明这一修改。历史离线对照使用 3,620 个输入和一个三角度账户，两版模型的接受判定、身份与胜出角度均一致。该结果仅覆盖本批样本。当前数据库兼容性见[存储契约](contracts/users-dat.md)。
 
 模型或其许可改变时，同步本文件、下载/转换脚本及安装器/服务的模型清单。保存来自权利方的版本、来源、许可全文及授权范围；如签订了不宜公开的合同，公开文档应准确记录授权范围与适用模型，并保存可供审核的授权依据。

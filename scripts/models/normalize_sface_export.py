@@ -24,7 +24,7 @@ def normalize(source: Path, output: Path) -> dict:
     output = output.resolve()
     if source == output or output.exists():
         raise ValueError("Use a new output path; never overwrite a model")
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     forbidden = (repo / "assets", repo / "installer", Path("C:/Program Files/FaceLogin"))
     if any(root.resolve() == output or root.resolve() in output.parents for root in forbidden):
         raise ValueError("Staging output must stay outside production and installer model directories")

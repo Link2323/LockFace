@@ -111,7 +111,7 @@ class Detection:
 class ScrfdDetector:
     """SCRFD 10g gnkps detector, consuming the normalized export.
 
-    The model MUST be the output of scripts/normalize_scrfd_export.py: that
+    The model MUST be the output of scripts/models/normalize_scrfd_export.py: that
     script strips the trailing Mul(stride) nodes and reorders outputs to
     grouped [score_8/16/32, box_8/16/32, lmk5pt_8/16/32]. The C++ decoder
     (and this port) assumes that layout.
@@ -142,7 +142,7 @@ class ScrfdDetector:
         if missing:
             raise ValueError(
                 f"SCRFD model is missing grouped outputs {missing}. "
-                f"Run scripts/normalize_scrfd_export.py on it first. "
+                f"Run scripts/models/normalize_scrfd_export.py on it first. "
                 f"Available outputs: {list(avail)}"
             )
         self._output_indices = [avail[n] for n in self._OUTPUT_NAMES]

@@ -5,7 +5,7 @@ build/
 vcpkg_installed/
 vcpkg/
 
-# Model files (large, downloaded separately — see scripts/download_models.ps1)
+# Model files (large, downloaded separately — see scripts/models/download_models.ps1)
 # All ONNX models are excluded from the repo; the installer bundles them from
 # local disk via embed.FS, so a fresh clone needs to fetch them before building.
 *.onnx
@@ -57,7 +57,7 @@ installer/LockFaceSetup/build/windows/*
 installer/LockFaceSetup/frontend/node_modules/
 installer/LockFaceSetup/frontend/dist/
 # Canonical legal sources live at the root, docs/legal/, and docs/model-licenses.md.
-# scripts/stage_licenses.ps1 prepares these packaging/frontend copies.
+# scripts/licenses/stage_licenses.ps1 prepares these packaging/frontend copies.
 installer/LockFaceSetup/resources/LICENSE.txt
 installer/LockFaceSetup/resources/THIRD_PARTY_NOTICES.txt
 installer/LockFaceSetup/resources/MODEL_LICENSES.txt

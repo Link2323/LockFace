@@ -41,7 +41,7 @@ CLSID：`{C728CF60-ACEC-4680-9E93-43FBE403729C}`。
 - `src/provider/dllmain.cpp`
 - `src/provider/LockFaceProvider.cpp`
 - `installer/LockFaceSetup/internal/com.go`
-- `scripts/unregister_dev.bat`（开发环境卸载脚本）
+- `scripts/dev/unregister_dev.bat`（开发环境卸载脚本）
 
 修改必须全部同步（前四处由安装器的 `internal/cross_language_consistency_test.go` 校验）。DLL 使用静态 CRT `/MT`，不依赖安装包的五个 ONNX Runtime DLL。
 

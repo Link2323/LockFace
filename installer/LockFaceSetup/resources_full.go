@@ -11,7 +11,7 @@ import (
 
 // payloadZip is the compressed deployment payload (~44 MB deflated vs ~91 MB
 // raw — go:embed stores files uncompressed). Produced by
-// scripts/make_payload.ps1 from resources/; the zip entries keep the
+// scripts/packaging/make_payload.ps1 from resources/; the zip entries keep the
 // "resources/..." path prefix.
 //
 //go:embed payload.zip

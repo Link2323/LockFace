@@ -46,6 +46,6 @@ cmake --build build --config Release --target LockFaceService LockFaceCredential
 
 安装器目录执行 `go test ./...`、`go test -tags slim ./...`；其 `frontend/` 执行 `npm run build`，先运行文案检查。检查覆盖前端语言的键、命名参数、静态引用、原生错误译文、Go 格式化参数及隐私版本与条款编号。跨语言常量测试同时核对中英文采集角度和每账户人脸数量上限。
 
-英文文书由 `scripts/stage_licenses.ps1` 暂存为 `PRIVACY.en.txt`、`MODEL_LICENSES.en.txt`，与中文原件一起进入载荷白名单和完整/slim 安装器的前端资源。同意版本仍从中文规范源 `PRIVACY.txt` 读取；显示时按界面语言选择对应文书，第三方许可原文保持原样。
+英文文书由 `scripts/licenses/stage_licenses.ps1` 暂存为 `PRIVACY.en.txt`、`MODEL_LICENSES.en.txt`，与中文原件一起进入载荷白名单和完整/slim 安装器的前端资源。同意版本仍从中文规范源 `PRIVACY.txt` 读取；显示时按界面语言选择对应文书，第三方许可原文保持原样。
 
 浏览器可用宿主替身验证排版和阅读流程；发布前仍需管理员 GUI、摄像头和 LogonUI 实测，特别是英文锁屏失败提示的截断与重试。
