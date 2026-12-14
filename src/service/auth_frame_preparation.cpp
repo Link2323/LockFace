@@ -76,26 +76,11 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     auto& seed = prepared.seed;
     WarmupDetection detection(m_detector);
 
-    // Replay the persisted last-good sensor combo BEFORE the warmup:
-    // the driver intermittently forgets its manual UVC controls across
-    // the idle power-down (2026-09-13), and without the replay every
-    // such round starts at the driver default and pays the full
-    // settle-loop tune. A replayed gain lands instantly; a replayed
-    // exposure settles inside the warmup window. Equal values are never
-    // re-written, so an intact driver pays nothing.
-    const auto replay = m_config.exposureControl
-        ? ReplayExposureState(sensorKnobs, m_config.tuneStatePath) : ExposureReplay{};
-    const bool replayWrote = replay.wrote;
-    const auto replayAt = replay.startedAt;
-    const bool usingAutoExposure = replay.usingAutoExposure;
-    prepared.usingAutoExposure = usingAutoExposure;
-    // With usable gain, the AE policy above does not query the current
-    // mode. Confirm manual mode on the camera's COM thread before warmup;
-    // unknown modes and rounds that wrote controls retain latest detection.
+    // Keep the current image until recognition shows a need for correction.
+    // A mode query only controls reuse of the preceding warmup detection.
     bool manualExposure = false;
-    const bool stableSeedMode = usingAutoExposure ||
-        (m_config.exposureControl && !replayWrote && sensorKnobs.exposureIsManual &&
-         sensorKnobs.exposureIsManual(manualExposure) && manualExposure);
+    const bool stableSeedMode = m_config.exposureControl && sensorKnobs.exposureIsManual &&
+        sensorKnobs.exposureIsManual(manualExposure);
 
     // Let auto-exposure settle before the first PAD frame. Adaptive gate
     // (see exposure_warmup.h): sample the mean luma of distinct frames
@@ -135,10 +120,10 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
         // is known and face luma agrees, rather than start another
         // detection and move the first
         // counted frame's pacing anchor forward by one camera period.
-        // An unstable/capped window, control write, missing face or older
+        // An unstable/capped window, missing face or older
         // sample keeps the original latest/pending detection path.
         bool reuseCompleted = gateOpened && warmup.Settled() &&
-            stableSeedMode && !replayWrote && hadPreviousWarm &&
+            stableSeedMode && hadPreviousWarm &&
             seed.valid && seed.det && seed.seq == previousWarmSeq &&
             std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - seed.grabWall).count() <= kSeedMaxAgeMs;
@@ -178,97 +163,14 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     // Preserve fresh-frame warmup even when the driver owns all controls.
     if (!m_config.exposureControl) return true;
 
-    // Face-priority gain tune (face_gain_tune.h): the trigger measurement
-    // reuses the seed's detection, so bright scenes — the common case —
-    // pay one bbox luma pass and zero extra inference. In-band rounds
-    // take the early return, which also refreshes the persisted combo;
-    // only an actual tune invalidates the seed frame.
+    // Defer both cached writes and V3 until the pre-count quality gate.
     auto& tuneCfg = prepared.tuneConfig;
+    ConfigureTune(sensorKnobs, tuneCfg);
     tuneCfg.persistPath = m_config.tuneStatePath;
     if (!tuneCfg.persistPath.empty()) tuneCfg.recovery = &prepared.tuneRecovery;
     tuneCfg.writes = &prepared.tuneWrites;
-    if (!seed.valid && !interrupted()) {
-        FrameImage fresh;
-        unsigned long long freshSeq = 0;
-        if (grabFrame(fresh, freshSeq)) {
-            RotateFrame(fresh, m_config.cameraRotation);
-            auto det = m_detector.DetectLargestFace(fresh);
-            seed = AuthFrame{true, std::move(fresh), freshSeq, std::move(det),
-                            std::chrono::steady_clock::now()};
-        }
-    }
-    // A just-applied replay write needs the driver's lag window (the
-    // same ~0.5–1 s family as the tune settle floor) before readings
-    // are trustworthy. Judging the trigger on the pre-settle reading
-    // stacks a second write on top of the replay and mis-flags the gain
-    // knob as dead (2026-09-13 21:59: one 4.3 s round landing
-    // over-bright). Out-of-band readings inside that window get one
-    // re-measure after it instead. (Curve sampling during this window
-    // showed the post-replug sensor is untrustworthy for several
-    // seconds no matter what — delayed jump, not a smooth ramp — so the
-    // window stays fixed and the first re-measure decides.)
-    if (replayWrote && seed.valid && seed.det) {
-        const float lumaNow = FaceBoxLuma(seed.frame, *seed.det);
-        if (lumaNow >= 0.0f &&
-            (lumaNow < tuneCfg.minFaceLuma || lumaNow > tuneCfg.maxFaceLuma ||
-             detail::CanShortenExposure(lumaNow, sensorKnobs, tuneCfg))) {
-            const auto settleUntil =
-                replayAt + std::chrono::milliseconds(tuneCfg.settleMs);
-            FrameImage fresh;
-            unsigned long long freshSeq = 0;
-            unsigned long long lastObserved = seed.seq;
-            while (std::chrono::steady_clock::now() < settleUntil) {
-                if (interrupted()) {
-                    return false;
-                }
-                if (grabFrame(fresh, freshSeq)) {
-                    lastObserved = std::max(lastObserved, freshSeq);
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(15));
-            }
-            seed = AuthFrame{};
-            for (int attempt = 0; attempt < tuneCfg.maxGrabAttempts; ++attempt) {
-                if (interrupted()) {
-                    return false;
-                }
-                if (grabFrame(fresh, freshSeq) && freshSeq > lastObserved) {
-                    RotateFrame(fresh, m_config.cameraRotation);
-                    auto det = m_detector.DetectLargestFace(fresh);
-                    // A lost face must replace the old detection too, so
-                    // white-out recovery can run instead of using stale luma.
-                    seed = AuthFrame{true, std::move(fresh), freshSeq, std::move(det),
-                                    std::chrono::steady_clock::now()};
-                    break;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-        }
-    }
     if (seed.valid && seed.det)
         prepared.triggerFaceLuma = FaceBoxLuma(seed.frame, *seed.det);
-    auto& darkRecoveryAttempted = prepared.darkRecoveryAttempted;
-    if (seed.valid && seed.det) {
-        const float faceLuma = FaceBoxLuma(seed.frame, *seed.det);
-        if (faceLuma >= 0.0f) {
-            const int tuneSteps = TuneFaceExposure(
-                faceLuma, sensorKnobs, grabFrame,
-                m_detector, interrupted,
-                m_config.cameraRotation, tuneCfg);
-            if (tuneSteps > 0) seed = AuthFrame{};
-        }
-    } else if (seed.valid &&
-               (IsSceneWhiteout(seed.frame) || IsSceneBright(seed.frame) ||
-                IsSceneDark(seed.frame, tuneCfg))) {
-        // Recovery precedes all PAD/identity frames. Never reuse a seed
-        // after this path: controls or the camera stream may have moved.
-        darkRecoveryAttempted = IsSceneDark(seed.frame, tuneCfg);
-        TuneFaceExposure(sensorKnobs, grabFrame,
-                         m_detector, interrupted,
-                         m_config.cameraRotation, tuneCfg);
-        seed = AuthFrame{};
-    }
-    if (interrupted()) return false;
-
     return true;
 }
 

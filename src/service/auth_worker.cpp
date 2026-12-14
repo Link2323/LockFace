@@ -427,16 +427,30 @@ int RunAuthenticationWorker(HANDLE parentToWorker, HANDLE workerToParent) {
     std::atomic<bool> channelHealthy{true};
     AuthPipelineCallbacks callbacks =
         WireAuthCallbacks(*camera, channel, channelHealthy, command.requestId);
+    std::wstring recordBase;
+    CameraProfile profile;
+    if (config.exposureControl) {
+        recordBase = CameraRecordBase(*camera, dataDir);
+        if (LoadProfile(recordBase,profile) && MatchesControls(*camera,profile) && profile.Active()) {
+            ApplyProfile(callbacks.sensorKnobs,profile,[&](const AutoLightSetting& s,bool enable) {
+                return camera->ChangeAutoLight(s,enable);
+            });
+            callbacks.sensorKnobs.responseObserved = [&](MeasuredControl control, bool responded) {
+                if (profile.Observe(control,responded)) SaveProfile(recordBase,profile);
+            };
+        }
+    }
     AuthPipeline pipeline(*models->detector, *models->recognizer, *models->antiSpoof,
                           AuthPipelineConfig{config.antiSpoofThreshold,
                                              config.authTimeoutSeconds,
                                              config.cameraRotation,
                                              config.unlockFrames,
-                                             dataDir + L"\\camera_tune.state",
+                                             TunePath(recordBase),
                                              authStart + budget,
                                              config.exposureControl},
                           std::move(callbacks));
     const AuthPipelineResult result = pipeline.Run();
+    if (!camera->RestoreAutoLight()) FACELOGIN_ERROR(L"Auth camera light restoration failed");
     const auto pipelineDoneAt = std::chrono::steady_clock::now();
     const auth_worker::AuthTiming timing{
         static_cast<float>(std::chrono::duration<double, std::milli>(

@@ -488,7 +488,84 @@ void TestExpiredHostDeadlineNeverBinds() {
           "an expired host deadline cannot restart a fresh pipeline budget");
 }
 
-void TestReconnectWithIneffectiveGain(bool supportsAuto) {
+enum class LightScene { Usable, Retry, Critical, Reject, PadFailure, Late, Manual, Bright, AfterCount, Backlit, BacklitRetry };
+
+void TestCalibratedAutoLight(LightScene scene) {
+    const auto start = Clock::now();
+    g_minDetectLuma = scene == LightScene::Late ? 35 : 20;
+    g_padScore = scene == LightScene::PadFailure ? 0.f : 1.f;
+    int bindings = 0, boosts = 0, manualWrites = 0, attempts = 0;
+    const bool backlit = scene == LightScene::Backlit || scene == LightScene::BacklitRetry;
+    const bool retry = scene == LightScene::Retry || scene == LightScene::BacklitRetry;
+    bool manual = scene == LightScene::Manual;
+    unsigned long long sequence = 0;
+    const auto result = Run(3,
+        [&](const std::vector<float>&, unsigned int index, float, float, float) {
+            ++attempts;
+            Check(index == static_cast<unsigned>(bindings),"fallback never advances the binding index");
+            if (scene == LightScene::Reject) return BindingDecision{BindingDecisionKind::Reject, {}};
+            if (retry && attempts == 1) {
+                Check(!boosts,"try dim face before light adjustment");
+                return BindingDecision{BindingDecisionKind::Retry, {}};
+            }
+            ++bindings;
+            return BindingDecision{BindingDecisionKind::Accept, {}};
+        }, [] { return false; }, [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS,
+        [] { return false; }, [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig&) {
+            callbacks.grabFrame = [&](FrameImage& frame, unsigned long long& seq) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                frame = FrameImage(160,160);
+                unsigned char y = boosts ? 76 :
+                    scene == LightScene::Critical || (scene == LightScene::AfterCount && bindings) ? 22 :
+                    scene == LightScene::Late && sequence < 3 ? 34 :
+                    scene == LightScene::Bright ? 125 : 38;
+                for (size_t i=0; i<frame.size(); ++i) frame[i]=RgbPixel(y,y,y);
+                if (backlit && !boosts) {
+                    // Bright background and a face ROI with mean luma 24.7.
+                    for (size_t i=0; i<frame.size(); ++i) frame[i]=RgbPixel(190,190,190);
+                    for (int row=20; row<120; ++row)
+                        for (int col=20; col<120; ++col) {
+                            const unsigned char v = col < 50 ? 24 : 25;
+                            frame(row,col)=RgbPixel(v,v,v);
+                        }
+                }
+                seq = ++sequence;
+                return true;
+            };
+            auto& knobs = callbacks.sensorKnobs;
+            knobs.exposureIsManual = [&](bool& m) { m=manual; return true; };
+            knobs.exposureGet = [](long& v) { v=-4; return true; };
+            knobs.exposureSetAuto = [&](long) { ++manualWrites; manual=false; return true; };
+            knobs.exposureSet = [&](long) { ++manualWrites; return true; };
+            CameraProfile profile;
+            profile.automatic = Response::Effective;
+            profile.lights[0] = {AutoLightControl::Backlight,{0,8,1},0,8,38,76,39};
+            profile.lights[0].result = Response::Effective;
+            ApplyProfile(knobs,profile,[&](const AutoLightSetting&,bool enable) {
+                Check(enable && !bindings,"AE adjustment precedes all counted frames");
+                ++boosts;
+                return true;
+            });
+        });
+    g_minDetectLuma = 0;
+    g_padScore = 1.f;
+    const bool reject = scene == LightScene::Reject;
+    const bool failed = reject || scene == LightScene::PadFailure;
+    Check(result.outcome == (failed ? AuthOutcome::Failed : AuthOutcome::Succeeded) &&
+          bindings == (reject ? 0 : 3) && boosts == int(retry) && !manualWrites,
+          "a detected dim face only needs light after a recoverable miss");
+    std::printf("Recognition first scene=%d duration=%.0f ms attempts=%d boosts=%d bindings=%d\n",
+        int(scene),std::chrono::duration<double,std::milli>(Clock::now()-start).count(),attempts,boosts,bindings);
+}
+
+void TestRecognitionFirst() {
+    for (auto scene : {LightScene::Usable,LightScene::Retry,LightScene::Critical,LightScene::Reject,
+                       LightScene::PadFailure,LightScene::Late,LightScene::Manual,LightScene::Bright,
+                       LightScene::AfterCount,LightScene::Backlit,LightScene::BacklitRetry})
+        TestCalibratedAutoLight(scene);
+}
+
+void TestReconnectWithIneffectiveGain(bool supportsAuto, bool calibrated = false) {
     g_minDetectLuma = 20;
     g_padScore = 1.0f;
     long exposure = -4, gain = 128;
@@ -523,9 +600,17 @@ void TestReconnectWithIneffectiveGain(bool supportsAuto) {
             };
             knobs.gainGet = [&](long& value) { value = gain; return true; };
             knobs.gainSet = [&](long value) { gain = value; ++gainWrites; return true; };
+            if (calibrated) {
+                CameraProfile profile;
+                profile.exposure = Response::Effective;
+                profile.gain = Response::Ineffective;
+                profile.cap = -3;
+                ApplyProfile(knobs,profile);
+            }
         });
     g_minDetectLuma = 0;
-    const bool controls = supportsAuto ? autoWrites == 1 && exposure == -4 && gainWrites == 0
+    const bool controls = calibrated ? gainWrites == 0 && exposure == -3 && autoWrites == 0
+                          : supportsAuto ? autoWrites == 1 && exposure == -4 && gainWrites == 0
                                        : exposure == -2 && gainWrites == 2;
     Check(result.outcome == AuthOutcome::Succeeded && bindings == 3 && controls,
           "dark reconnect with inert gain leaves time for all bindings within the original deadline");
@@ -605,8 +690,12 @@ void TestBrightFallbackFinishesBeforeBinding() {
     const auto result = Run(3,
         [&](const std::vector<float>&, unsigned int, float, float, float) {
             ++bindings;
+            if (bindings == 1) {
+                Check(exposureWrites.empty() && gain == 63,"try a slightly bright face before tuning");
+                return BindingDecision{BindingDecisionKind::Retry, {}};
+            }
             Check(exposureWrites.size() == 2 && gain < 63,
-                  "binding starts only after fallback and fine gain correction");
+                  "accepted bindings follow fallback and fine gain correction");
             return BindingDecision{BindingDecisionKind::Accept, {}};
         }, [] { return false; }, [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS,
         [] { return false; }, [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig&) {
@@ -634,7 +723,7 @@ void TestBrightFallbackFinishesBeforeBinding() {
                 return true;
             };
         });
-    Check(result.outcome == AuthOutcome::Succeeded && bindings == 3,
+    Check(result.outcome == AuthOutcome::Succeeded && bindings == 4,
           "bright fallback retains all identity and PAD checks");
     Check(exposureWrites == std::vector<long>({-11, -10}),
           "preparation and pre-count correction do not repeat the coarse exposure round trip");
@@ -674,6 +763,8 @@ void TestInterruptedTuneRecovery(TuneRecoveryScene scene = TuneRecoveryScene::St
         const size_t startWrites = writes.size();
         const auto result = Run(3,
             [&](const std::vector<float>&, unsigned int, float, float, float) {
+                // A recoverable miss starts the interrupted-write path.
+                if (exposure == -9) return BindingDecision{BindingDecisionKind::Retry, {}};
                 ++bindings;
                 return BindingDecision{scene == TuneRecoveryScene::IdentityReject
                     ? BindingDecisionKind::Reject : BindingDecisionKind::Accept, {}};
@@ -801,7 +892,8 @@ void TestManualWarmupSeed(SeedScene scene = SeedScene::Manual, int rotation = 0,
     } else {
         const bool mayReuse = scene == SeedScene::Manual || scene == SeedScene::Auto ||
             scene == SeedScene::PadFailure || scene == SeedScene::IdentityReject ||
-            scene == SeedScene::Duplicate;
+            scene == SeedScene::Duplicate || scene == SeedScene::ControlWrite;
+        Check(!wrote,"usable warmup does not switch exposure mode");
         Check(mayReuse ? firstMarker == 1 : firstMarker > 1,
               "only stable known-mode, fresh, unchanged warmup evidence is reused");
         if (scene == SeedScene::IdentityReject) {
@@ -866,6 +958,10 @@ void TestWarmupSeeds() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--recognition-first") == 0) {
+        TestRecognitionFirst();
+        return g_failures == 0 ? 0 : 1;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--camera-stall") == 0) {
         TestCameraStallReportsBeforeAuthTimeout();
         TestShortCameraGapRecovers();
@@ -891,8 +987,10 @@ int main(int argc, char** argv) {
     TestTuneRecoveries();
     TestWarmupSeeds();
     TestNoFaceDarkRecovery();
+    TestRecognitionFirst();
     TestReconnectWithIneffectiveGain(false);
     TestReconnectWithIneffectiveGain(true);
+    TestReconnectWithIneffectiveGain(false,true);
     if (argc == 2 && std::strcmp(argv[1], "--dark-recovery") == 0)
         return g_failures == 0 ? 0 : 1;
     TestNoFaceDarkRecovery(false, true, ipc::AUTH_TIMEOUT_SECONDS, false, true);

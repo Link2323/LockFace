@@ -77,7 +77,7 @@ struct AuthPipelineConfig {
     // trade-off documented on AppConfig::unlock_frames.
     int unlockFrames = 3;
     // Absolute path of the persisted last-good exposure/gain combo
-    // (camera_tune.state in the data dir, face_gain_tune.h). Empty disables
+    // (per-mode camera-<digest>.state in data/, face_gain_tune.h). Empty disables
     // persistence and replay.
     std::wstring tuneStatePath;
     // Hosts pass their original deadline so preparation consumes the same budget.
@@ -149,17 +149,9 @@ struct AuthLoopState {
     bool haveRetryConditions = false;
     long boundFaceWidth = 0;
     float boundFaceLuma = -1.0f;
-    // Pre-binding exposure correction budget (2026-09-19 17:45:46
-    // post-mortem): the pre-loop tune needs a face to measure, so a
-    // trigger frame without one (late walk-up, dark-face miss) or
-    // brightness that drifts after it left the loop matching a dark chip
-    // until the attack timer killed the round — identity distance 0.989
-    // at face luma 18. While NO frame has been counted yet, nothing
-    // contributes to PAD or identity evidence, so sensor writes are still
-    // safe; an out-of-band face luma earns one full tune pass (the gate
-    // lives in CorrectExposureBeforeFirstCount, before the first binding
-    // attempt). Two passes bound the worst case; a face that stays out of
-    // band after them proceeds exactly like the legacy loop.
+    // An uncounted, discarded binding may request one correction on a
+    // fresh out-of-band frame. Never retry terminal identity or PAD failures.
+    bool retryBeforeCount = false;
     int lateTuneBudget = 2;
     bool sensorKnobsWired = false;
 };

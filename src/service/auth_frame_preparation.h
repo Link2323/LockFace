@@ -22,8 +22,8 @@ struct PreparedAuthFrames {
     TuneWriteTracker tuneWrites;
     float triggerFaceLuma = -1.0f;
     float lastFaceLuma = -1.0f;
-    bool usingAutoExposure = false;
-    bool darkRecoveryAttempted = false;
+    bool replayAttempted = false;
+    bool sceneRecoveryAttempted = false;
 };
 
 } // namespace facelogin

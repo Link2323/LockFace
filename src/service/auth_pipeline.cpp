@@ -135,9 +135,9 @@ AuthPipelineResult AuthPipeline::Run() {
         // LoadConfig, and "need N" appears in the failure line.
 
         AuthLoopState state{std::chrono::steady_clock::now()};
-        state.sensorKnobsWired = m_config.exposureControl && !prepared.usingAutoExposure &&
-            (static_cast<bool>(sensorKnobs.exposureSet) ||
-             static_cast<bool>(sensorKnobs.gainSet));
+        state.sensorKnobsWired = m_config.exposureControl &&
+            (sensorKnobs.exposureSet || sensorKnobs.gainSet || sensorKnobs.changeAutoLight ||
+             sensorKnobs.exposureSetAuto);
         AuthFrameStream frames(m_detector, m_config.cameraRotation, grabFrame, [&] {
             return interrupted() || m_callbacks.isClientDisconnected() ||
                 state.timing.WindowExpired(std::chrono::steady_clock::now());
@@ -190,6 +190,7 @@ AuthLoopStop AuthPipeline::RunLivenessLoop(AuthLoopState& state,
                                            const std::function<bool()>& interrupted) {
     const int totalChecks = AntiSpoofCheckCount(m_config.unlockFrames);
     AuthFrame next = std::move(prepared.seed);    // warmup SCRFD pre-run seed, if fresh
+    std::optional<unsigned long long> discardedThrough;
     while (state.totalChecked < totalChecks) {
         if (const auto stop = CheckLoopGates(state, interrupted)) return *stop;
 
@@ -203,11 +204,18 @@ AuthLoopStop AuthPipeline::RunLivenessLoop(AuthLoopState& state,
         next = AuthFrame{};
 
         if (state.totalChecked == 0) {
+            if (discardedThrough && cur.seq <= *discardedThrough) {
+                std::this_thread::sleep_for(kDiscardRetryPace);
+                continue;
+            }
             const auto correction = CorrectExposureBeforeFirstCount(
                 state, prepared, cur, sensorKnobs, interrupted);
             if (correction == PreCountCorrection::Interrupted)
                 return AuthLoopStop::Interrupted;
-            if (correction == PreCountCorrection::Corrected) continue;
+            if (correction == PreCountCorrection::Corrected) {
+                discardedThrough = m_lastSourceSequence;
+                continue;
+            }
         }
         if (!cur.det) {
             std::this_thread::sleep_for(kDiscardRetryPace);
@@ -256,6 +264,10 @@ AuthLoopStop AuthPipeline::RunLivenessLoop(AuthLoopState& state,
             case BindingDisposition::Bound:
                 break;
             case BindingDisposition::Discard:
+                if (!state.totalChecked) {
+                    state.retryBeforeCount = true;
+                    discardedThrough = cur.seq;
+                }
                 continue;
             case BindingDisposition::RetryTimedOut:
                 return AuthLoopStop::IdentityRetryTimedOut;
@@ -309,84 +321,71 @@ std::optional<AuthLoopStop> AuthPipeline::PrefetchNextFrame(
     return std::nullopt;
 }
 
-// The three pre-first-count exposure corrections, all gated on "no frame has
-// been counted yet": dark-scene recovery (no face to measure), the pending
-// interrupted-tune confirmation, and the out-of-band face-luma correction.
-// A corrected round discards its triggering frame — the knobs and the camera
-// stream may both have moved, so the caller grabs fresh. Only called while
-// totalChecked == 0.
+// Never adjust a sensor once a frame contributes identity or PAD evidence.
+// Only a discarded embedding/identity attempt may request a mild correction.
 PreCountCorrection AuthPipeline::CorrectExposureBeforeFirstCount(
     AuthLoopState& state, PreparedAuthFrames& prepared, const AuthFrame& cur,
     const SensorKnobs& sensorKnobs, const std::function<bool()>& interrupted) {
     const auto grabFrame = [this](FrameImage& frame, unsigned long long& sequence) {
         return GrabCameraFrame(frame, sequence);
     };
-    auto& tuneCfg = prepared.tuneConfig;
-    if (!cur.det) {
-        if (state.sensorKnobsWired && !prepared.darkRecoveryAttempted &&
-            IsSceneDark(cur.frame, tuneCfg)) {
-            prepared.darkRecoveryAttempted = true;
+    if (!state.sensorKnobsWired) return PreCountCorrection::NotNeeded;
+    auto& cfg = prepared.tuneConfig;
+    const float luma = cur.det ? FaceBoxLuma(cur.frame,*cur.det) : -1.f;
+    const bool retry = std::exchange(state.retryBeforeCount,false);
+    const auto stopped = [&] { return interrupted() || m_callbacks.isClientDisconnected(); };
+    if (cur.det) {
+        if (luma < 0.f) return PreCountCorrection::NotNeeded;
+        if (luma >= cfg.minFaceLuma && luma <= cfg.maxFaceLuma) {
+            if (!prepared.tuneRecovery.pending || prepared.tuneRecovery.attempted)
+                return PreCountCorrection::NotNeeded;
             state.timing.Suspend(std::chrono::steady_clock::now());
-            TuneFaceExposure(sensorKnobs, grabFrame, m_detector,
-                             interrupted, m_config.cameraRotation, tuneCfg);
+            ConfirmPendingFaceTune(sensorKnobs,grabFrame,m_detector,stopped,
+                                   m_config.cameraRotation,cur.seq,cfg);
             state.timing.Resume(std::chrono::steady_clock::now());
-            // All pre-write/no-face evidence is discarded with the frame.
-            return interrupted() ? PreCountCorrection::Interrupted
-                                 : PreCountCorrection::Corrected;
+            return interrupted() ? PreCountCorrection::Interrupted : PreCountCorrection::Corrected;
         }
+        // Even a very dim detected face can bind. Reserve the dark recovery
+        // threshold for the tuner after a miss, or a scene without a face.
+        if (!state.lateTuneBudget || (!retry && luma < kBrightSceneLuma))
+            return PreCountCorrection::NotNeeded;
+    } else if (prepared.sceneRecoveryAttempted ||
+               !(IsSceneDark(cur.frame,cfg) || IsSceneBright(cur.frame) || IsSceneWhiteout(cur.frame))) {
         return PreCountCorrection::NotNeeded;
     }
 
-    const FaceRect faceRect(static_cast<long>(cur.det->x1),
-                            static_cast<long>(cur.det->y1),
-                            static_cast<long>(cur.det->x2),
-                            static_cast<long>(cur.det->y2));
-
-    // Resume only interrupted sensor writes, before any frame counts.
-    // The independent gate consumes fresh frames and the original
-    // deadline; the old trigger is discarded even when it fails.
-    if (prepared.tuneRecovery.pending && !prepared.tuneRecovery.attempted) {
-        const float luma = FaceRegionLuma(cur.frame, faceRect);
-        if (luma >= tuneCfg.minFaceLuma && luma <= tuneCfg.maxFaceLuma) {
-            state.timing.Suspend(std::chrono::steady_clock::now());
-            ConfirmPendingFaceTune(sensorKnobs, grabFrame, m_detector,
-                [&] { return interrupted() || m_callbacks.isClientDisconnected(); },
-                m_config.cameraRotation, cur.seq, tuneCfg);
-            state.timing.Resume(std::chrono::steady_clock::now());
-            return interrupted() ? PreCountCorrection::Interrupted
-                                 : PreCountCorrection::Corrected;
+    state.timing.Suspend(std::chrono::steady_clock::now());
+    FACELOGIN_INFO(L"Pre-count exposure recovery: reason=%s luma=%.1f seq=%llu",
+        !cur.det ? L"no face" : retry ? L"binding retry" : L"overexposed",luma,cur.seq);
+    bool replayed = false;
+    if (!prepared.replayAttempted && !stopped()) {
+        prepared.replayAttempted = true;
+        const auto replay = ReplayExposureState(sensorKnobs,cfg.persistPath);
+        replayed = replay.wrote;
+        if (replayed) {
+            // Never stack another adjustment on a pre-replay frame. Keep
+            // polling the source watchdog within the original auth deadline.
+            const auto until = replay.startedAt + std::chrono::milliseconds(cfg.settleMs);
+            FrameImage discard;
+            unsigned long long seq{};
+            while (std::chrono::steady_clock::now() < until && !stopped()) {
+                grabFrame(discard,seq);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
         }
     }
-
-    // The correction gate sits BEFORE the first binding attempt and
-    // before the first counted frame: sensor parameters must never
-    // change once frames contribute to PAD/identity evidence. It also
-    // precedes OnFaceDetected, so a face that arrives dark does not
-    // arm the 2 s attack clock against the tune that is rescuing it.
-    if (state.lateTuneBudget > 0 && state.sensorKnobsWired) {
-        const float lateLuma = FaceRegionLuma(cur.frame, faceRect);
-        if (lateLuma >= 0.0f &&
-            (lateLuma < tuneCfg.minFaceLuma || lateLuma > tuneCfg.maxFaceLuma)) {
+    if (!replayed && !stopped()) {
+        if (cur.det) {
             --state.lateTuneBudget;
-            state.timing.Suspend(std::chrono::steady_clock::now());
-            FACELOGIN_INFO(L"Late exposure correction: face luma %.2f out of band "
-                           L"[%.2f–%.2f] before first counted frame (seq %llu) — tuning "
-                           L"(budget left %d)",
-                           lateLuma, tuneCfg.minFaceLuma, tuneCfg.maxFaceLuma, cur.seq,
-                           state.lateTuneBudget);
-            // The triggering frame is discarded after the tune: the
-            // knobs and the camera stream may both have moved. The
-            // pacing anchor is untouched — no frame was counted yet.
-            TuneFaceExposure(lateLuma, sensorKnobs,
-                             grabFrame, m_detector,
-                             interrupted, m_config.cameraRotation,
-                             tuneCfg);
-            state.timing.Resume(std::chrono::steady_clock::now());
-            return interrupted() ? PreCountCorrection::Interrupted
-                                 : PreCountCorrection::Corrected;
+            cfg.backlit = BacklitFace(cur.frame,luma);
+            TuneFaceExposure(luma,sensorKnobs,grabFrame,m_detector,stopped,m_config.cameraRotation,cfg);
+        } else {
+            prepared.sceneRecoveryAttempted = true;
+            TuneFaceExposure(sensorKnobs,grabFrame,m_detector,stopped,m_config.cameraRotation,cfg);
         }
     }
-    return PreCountCorrection::NotNeeded;
+    state.timing.Resume(std::chrono::steady_clock::now());
+    return interrupted() ? PreCountCorrection::Interrupted : PreCountCorrection::Corrected;
 }
 
 // Identity binding on an anchor or consensus frame: embedding, then the
