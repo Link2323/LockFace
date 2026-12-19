@@ -130,6 +130,12 @@ struct AuthLoopState {
 
     LivenessTiming timing;
     int totalChecked = 0;
+    int noFace = 0;
+    int embeddingMisses = 0;
+    int bindingRetries = 0;
+    double embeddingMs = 0;
+    double verifyMs = 0;
+    double padMs = 0; // Only the PAD job writes this, read after all joins.
     unsigned int bindingCount = 0;
     bool havePrevRect = false;
     FaceRect prevRect{};
@@ -191,7 +197,7 @@ private:
     PreCountCorrection CorrectExposureBeforeFirstCount(
         AuthLoopState& state, PreparedAuthFrames& prepared, const AuthFrame& cur,
         const SensorKnobs& sensorKnobs, const std::function<bool()>& interrupted);
-    BindingDisposition AttemptBinding(AuthLoopState& state, const AuthFrame& cur,
+    BindingDisposition AttemptBinding(AuthLoopState& state, AuthFrame& cur,
                                       const FaceRect& faceRect,
                                       std::future<float>& scoreFuture);
     std::optional<AuthLoopStop> PrefetchNextFrame(

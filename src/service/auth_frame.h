@@ -3,6 +3,7 @@
 #include "../vision/onnx_models.h"
 #include <chrono>
 #include <optional>
+#include <vector>
 
 namespace facelogin {
 
@@ -13,6 +14,8 @@ struct AuthFrame {
     unsigned long long seq = 0;
     std::optional<OnnxDetector::Detection> det;
     std::chrono::steady_clock::time_point grabWall{};
+    std::vector<float> embedding{};
+    float preNorm = 0.0f;
 };
 
 } // namespace facelogin

@@ -2,6 +2,8 @@
 // binding Retry branches. Only inference is replaced; no production test hook
 // is needed and no face image, model or Windows credential is consumed.
 #include "auth_pipeline.h"
+#include "../../src/common/logger.h"
+#include "../../src/vision/camera_motion.h"
 
 #include <atomic>
 #include <chrono>
@@ -18,6 +20,7 @@ std::atomic<unsigned int> g_detectCalls{0};
 std::atomic<int> g_detectionDelayMs{0};
 std::atomic<unsigned int> g_activeDetections{0};
 int g_lastEmbeddingMarker = 0;
+std::atomic<int> g_embeddingCalls{0};
 int g_failures = 0;
 
 void Check(bool condition, const char* description) {
@@ -60,6 +63,7 @@ std::optional<OnnxDetector::Detection> OnnxDetector::DetectLargestFace(const Fra
 std::vector<float> OnnxRecognizer::ComputeEmbedding(const FrameImage& frame, const float[10],
                                                    float* preNorm) {
     g_lastEmbeddingMarker = frame(0, 0).red;
+    ++g_embeddingCalls;
     if (preNorm) *preNorm = 10.0f;
     std::vector<float> embedding(128, 0.0f);
     embedding.front() = 1.0f;
@@ -164,6 +168,7 @@ void TestPersistentMissAfterPartialEvidence(int unlockFrames, unsigned int accep
 }
 
 void TestTransientMissRecovers(int unlockFrames) {
+    Logger::Instance().ClearLogs();
     g_padScore = 1.0f;
     unsigned int accepts = 0, retries = 0;
     const auto result = Run(unlockFrames,
@@ -178,6 +183,22 @@ void TestTransientMissRecovers(int unlockFrames) {
     Check(result.outcome == AuthOutcome::Succeeded &&
               accepts == static_cast<unsigned int>(BindingCountRequired(unlockFrames)),
           "transient identity misses recover only after every binding the tier requires");
+    unsigned int probes = 0, accepted = 0;
+    for (const auto& line : Logger::Instance().GetRecentLogs()) {
+        if (line.find(L"Match diagnostic:") == std::wstring::npos) continue;
+        ++probes;
+        const bool retry = probes >= 2 && probes <= 4;
+        const auto key = L"pid=" + std::to_wstring(GetCurrentProcessId()) +
+            L" probe=" + std::to_wstring(probes) + L" binding=" + std::to_wstring(accepted + 1) +
+            (retry ? L" verdict=retry" : L" verdict=accept");
+        Check(line.find(key) != std::wstring::npos &&
+              line.find(L"luma=80.0 yawDeg=") != std::wstring::npos &&
+              line.find(L"pitchDeg=") != std::wstring::npos &&
+              line.find(L"sharpness=0.0000") != std::wstring::npos,
+              "match log pairs accepted and retried probes with their frame measurements");
+        if (!retry) ++accepted;
+    }
+    Check(probes == accepts + 3 && accepted == accepts, "one diagnostic per submitted probe");
 }
 
 void TestPadFailureRemainsPadFailure() {
@@ -823,7 +844,8 @@ enum class SeedScene { Manual, Auto, UnknownMode, Drift, Dark, Bright,
                        Expired, ControlWrite, PadFailure, IdentityReject, Cancel, Duplicate };
 
 void TestManualWarmupSeed(SeedScene scene = SeedScene::Manual, int rotation = 0,
-                          int unlockFrames = 3) {
+                          int unlockFrames = 3, bool driverOwned = false) {
+    g_embeddingCalls = 0;
     g_detectCalls = 0;
     g_padScore = scene == SeedScene::PadFailure ? 0.0f : 1.0f;
     unsigned long long sequence = 0;
@@ -843,7 +865,9 @@ void TestManualWarmupSeed(SeedScene scene = SeedScene::Manual, int rotation = 0,
         }, [&] { return cancelled; }, [] { return false; }, ipc::AUTH_TIMEOUT_SECONDS,
         [] { return false; }, [&](AuthPipelineCallbacks& callbacks, AuthPipelineConfig& config) {
             config.cameraRotation = rotation;
+            config.exposureControl = !driverOwned;
             callbacks.sensorKnobs.exposureIsManual = [&](bool& manual) {
+                Check(!driverOwned, "driver mode never queries the sensor");
                 manual = scene != SeedScene::Auto && !wrote;
                 return scene != SeedScene::UnknownMode;
             };
@@ -858,6 +882,11 @@ void TestManualWarmupSeed(SeedScene scene = SeedScene::Manual, int rotation = 0,
                         std::this_thread::yield();
                     // Simulate a slower camera cadence, letting the first
                     // asynchronous detection finish before sample two.
+                    if (driverOwned) {
+                        while (!g_embeddingCalls && Clock::now() < deadline)
+                            std::this_thread::yield();
+                        Check(g_embeddingCalls == 1, "first embedding starts before sample two");
+                    }
                     std::this_thread::sleep_for(std::chrono::milliseconds(
                         scene == SeedScene::Expired ? 450 : 40));
                     if (scene == SeedScene::Cancel) cancelled = true;
@@ -894,6 +923,9 @@ void TestManualWarmupSeed(SeedScene scene = SeedScene::Manual, int rotation = 0,
             scene == SeedScene::PadFailure || scene == SeedScene::IdentityReject ||
             scene == SeedScene::Duplicate || scene == SeedScene::ControlWrite;
         Check(!wrote,"usable warmup does not switch exposure mode");
+        if (driverOwned)
+            Check(g_embeddingCalls == static_cast<int>(bindings) + (mayReuse ? 0 : 1),
+                  "reuse only the matching embedding and discard speculative misses");
         Check(mayReuse ? firstMarker == 1 : firstMarker > 1,
               "only stable known-mode, fresh, unchanged warmup evidence is reused");
         if (scene == SeedScene::IdentityReject) {
@@ -954,10 +986,23 @@ void TestWarmupSeeds() {
     TestManualWarmupSeed(SeedScene::Drift, 90);
     TestManualWarmupSeed(SeedScene::Manual, 0, 5);
     TestManualWarmupSeed(SeedScene::Manual, 0, 2);
+    for (auto scene : {SeedScene::Auto, SeedScene::Drift, SeedScene::Dark,
+                       SeedScene::Bright, SeedScene::Expired, SeedScene::PadFailure,
+                       SeedScene::IdentityReject, SeedScene::Cancel, SeedScene::Duplicate})
+        TestManualWarmupSeed(scene, 0, 3, true);
+    TestManualWarmupSeed(SeedScene::Auto, 90, 2, true);
+    TestManualWarmupSeed(SeedScene::Auto, 0, 5, true);
 }
 } // namespace
 
 int main(int argc, char** argv) {
+    FrameImage edge(64, 64);
+    for (long y = 0; y < 64; ++y)
+        for (long x = 0; x < 64; ++x)
+            edge(y, x) = x < 32 ? RgbPixel(0,0,0) : RgbPixel(255,255,255);
+    Check(RegionSharpness(edge, -1, -1, 64, 64) > 0 &&
+          RegionSharpness(edge, 0, 0, 24, 24) == -1,
+          "sharpness clips border samples and marks small regions unavailable");
     if (argc == 2 && std::strcmp(argv[1], "--recognition-first") == 0) {
         TestRecognitionFirst();
         return g_failures == 0 ? 0 : 1;

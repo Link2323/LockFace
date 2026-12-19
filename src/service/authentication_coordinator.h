@@ -32,7 +32,7 @@ private:
         CredentialRepository::Round& templates,
         const std::vector<float>& embedding, unsigned int bindingIndex,
         float preNorm, float yawDeg, float pitchDeg,
-        unsigned int expectedBindings,
+        unsigned int expectedBindings, DWORD workerPid, unsigned int probe,
         std::optional<CredentialStore::IdentityMatch>& lockedIdentity,
         std::wstring& initialSid,
         float* identityMissDistance = nullptr,

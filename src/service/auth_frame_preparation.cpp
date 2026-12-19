@@ -28,13 +28,21 @@ public:
             Finish(seed);
     }
 
-    void Start(const FrameImage& frame, unsigned long long sequence, int rotation) {
+    void Start(const FrameImage& frame, unsigned long long sequence, int rotation,
+               OnnxRecognizer* speculative = nullptr) {
         m_frame = frame;
         RotateFrame(m_frame, rotation);
         m_sequence = sequence;
         m_grabWall = std::chrono::steady_clock::now();
-        m_future = std::async(std::launch::async, [this] {
-            return m_detector.DetectLargestFace(m_frame);
+        m_future = std::async(std::launch::async, [this, speculative] {
+            auto det = m_detector.DetectLargestFace(m_frame);
+            if (speculative && det) {
+                const GainTuneConfig bounds;
+                const float luma = FaceBoxLuma(m_frame, *det);
+                if (luma >= bounds.minFaceLuma && luma <= bounds.maxFaceLuma)
+                    m_embedding = speculative->ComputeEmbedding(m_frame, det->kps, &m_preNorm);
+            }
+            return det;
         });
     }
 
@@ -42,12 +50,16 @@ public:
         if (!Pending()) return;
         auto detection = m_future.get();
         seed = AuthFrame{true, std::move(m_frame), m_sequence,
-                         std::move(detection), m_grabWall};
+                         std::move(detection), m_grabWall, std::move(m_embedding), m_preNorm};
+        m_embedding.clear();
+        m_preNorm = 0;
     }
 
 private:
     OnnxDetector& m_detector;
     FrameImage m_frame;
+    std::vector<float> m_embedding;
+    float m_preNorm = 0;
     unsigned long long m_sequence = 0;
     std::chrono::steady_clock::time_point m_grabWall{};
     // Must be last: its destructor waits before any captured state is released.
@@ -79,8 +91,9 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     // Keep the current image until recognition shows a need for correction.
     // A mode query only controls reuse of the preceding warmup detection.
     bool manualExposure = false;
-    const bool stableSeedMode = m_config.exposureControl && sensorKnobs.exposureIsManual &&
-        sensorKnobs.exposureIsManual(manualExposure);
+    const bool driverOwned = !m_config.exposureControl;
+    const bool stableSeedMode = driverOwned || (sensorKnobs.exposureIsManual &&
+        sensorKnobs.exposureIsManual(manualExposure));
 
     // Let auto-exposure settle before the first PAD frame. Adaptive gate
     // (see exposure_warmup.h): sample the mean luma of distinct frames
@@ -99,22 +112,29 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     const auto warmupStart = std::chrono::steady_clock::now();
     unsigned long long lastSeq = 0;
     bool haveLastSeq = false;
+    double firstFrameMs = -1;
+    bool reused = false;
     for (int attempts = 0; attempts < warmupConfig.maxAttempts; ++attempts) {
         if (interrupted()) {
             return false;
         }
         FrameImage warmFrame;
         unsigned long long seq = 0;
-        if (!grabFrame(warmFrame, seq) || (haveLastSeq && seq == lastSeq)) {
+        if (!grabFrame(warmFrame, seq) || (haveLastSeq && seq <= lastSeq)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
+        if (!haveLastSeq)
+            firstFrameMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - warmupStart).count();
         const auto previousWarmSeq = lastSeq;
         const bool hadPreviousWarm = haveLastSeq;
         haveLastSeq = true;
         lastSeq = seq;
         detection.Poll(seed);
         const bool gateOpened = warmup.Feed(MeanLuma(warmFrame));
+        // Validate even an in-flight speculative result against the latest frame.
+        if (driverOwned && gateOpened) detection.Finish(seed);
         // A completed detection from the preceding sample already belongs
         // to this stable two-frame window. Keep it when the exposure mode
         // is known and face luma agrees, rather than start another
@@ -140,8 +160,10 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
                 std::fabs(latestLuma - olderLuma) <= kSeedFaceLumaDrift;
         }
         if (!detection.Pending() && !reuseCompleted)
-            detection.Start(warmFrame, seq, m_config.cameraRotation);
+            detection.Start(warmFrame, seq, m_config.cameraRotation,
+                            driverOwned && !hadPreviousWarm ? &m_recognizer : nullptr);
         if (gateOpened) {
+            reused = reuseCompleted;
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -161,7 +183,12 @@ bool AuthPipeline::PrepareFrames(PreparedAuthFrames& prepared,
     }
 
     // Preserve fresh-frame warmup even when the driver owns all controls.
-    if (!m_config.exposureControl) return true;
+    if (driverOwned) {
+        if (!warmup.Settled()) seed = AuthFrame{};
+        FACELOGIN_INFO(L"Driver exposure: firstFrame=%.0f ms reused=%d embeddingReady=%d",
+                       firstFrameMs, reused && seed.valid, !seed.embedding.empty());
+        return true;
+    }
 
     // Defer both cached writes and V3 until the pre-count quality gate.
     auto& tuneCfg = prepared.tuneConfig;

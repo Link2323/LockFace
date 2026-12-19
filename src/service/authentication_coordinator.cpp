@@ -1,6 +1,7 @@
 #include "authentication_coordinator.h"
 #include "../common/ipc_protocol.h"
 #include "../common/logger.h"
+#include "../common/recognizer_profile.h"
 #include "../common/registry_util.h"
 #include "../common/secure_clear.h"
 #include "../vision/liveness_types.h"
@@ -17,13 +18,20 @@ BindingDecision AuthenticationCoordinator::VerifyIdentityBinding(
     CredentialRepository::Round& templates,
     const std::vector<float>& embedding, unsigned int bindingIndex,
     float preNorm, float yawDeg, float pitchDeg,
-    unsigned int expectedBindings,
+    unsigned int expectedBindings, DWORD workerPid, unsigned int probe,
     std::optional<CredentialStore::IdentityMatch>& lockedIdentity,
     std::wstring& initialSid, float* identityMissDistance,
     LearningSample* roundBest) const {
     float bestDistance = -1.0f;
     auto identity = templates.Match(embedding, m_config.match_threshold, bestDistance);
+    const auto logMatch = [&](const wchar_t* verdict) {
+        FACELOGIN_INFO(L"Match diagnostic: pid=%lu probe=%u binding=%u verdict=%s "
+                       L"distance=%.4f threshold=%.4f",
+                       workerPid, probe, bindingIndex + 1, verdict, bestDistance,
+                       EmbeddingThresholdForDim(m_config.match_threshold, embedding.size()));
+    };
     if (!identity) {
+        logMatch(L"retry");
         // Track the closest miss of the round for the failure log: "0.81
         // against 0.80" (marginal capture conditions) is a different problem
         // from "0.95" (wrong face / broken enrollment).
@@ -56,16 +64,19 @@ BindingDecision AuthenticationCoordinator::VerifyIdentityBinding(
 
     if (bindingIndex == 0) {
         if (lockedIdentity) {
+            logMatch(L"reject");
             return BindingDecision{BindingDecisionKind::Reject,
                                    L"身份验证状态异常，请使用密码登录"};
         }
         if (identity->sid.empty()) {
+            logMatch(L"reject");
             FACELOGIN_ERROR(L"Matched credential has an empty SID — enrollment data is invalid");
             return BindingDecision{BindingDecisionKind::Reject,
                                    L"身份数据无效，请使用密码登录并重新录入人脸"};
         }
         initialSid = identity->sid;
         lockedIdentity = std::move(identity);
+        logMatch(L"accept");
         FACELOGIN_INFO(L"Identity locked: %s (distance=%.4f) [1/%u]",
                        lockedIdentity->username.c_str(), lockedIdentity->distance,
                        expectedBindings);
@@ -74,11 +85,13 @@ BindingDecision AuthenticationCoordinator::VerifyIdentityBinding(
 
     if (!lockedIdentity || bindingIndex > 2 || identity->sid.empty() ||
         identity->sid != initialSid) {
+        logMatch(L"reject");
         FACELOGIN_WARN(L"Identity changed during anti-spoof — rejecting face swap");
         return BindingDecision{BindingDecisionKind::Reject,
                                L"活体验证期间人脸不匹配，请重试"};
     }
 
+    logMatch(L"accept");
     // Binding evidence is "same SID as the locked frame"; the RID tail is
     // enough here, the full SID stays on the CP log's success line.
     const size_t lastDash = initialSid.rfind(L'-');
@@ -168,11 +181,11 @@ bool AuthenticationCoordinator::ProcessAuthRequest() {
             };
             callbacks.verifyBinding = [this, &templates, &lockedIdentity, &initialSid,
                                        &identityMissDistance, &roundBest,
-                                       expectedBindings](
+                                       expectedBindings, workerPid = worker->ProcessId(), probe = 0u](
                 const std::vector<float>& embedding, unsigned int bindingIndex,
-                float preNorm, float yawDeg, float pitchDeg) {
+                float preNorm, float yawDeg, float pitchDeg) mutable {
                 return VerifyIdentityBinding(templates, embedding, bindingIndex, preNorm,
-                                             yawDeg, pitchDeg, expectedBindings,
+                                             yawDeg, pitchDeg, expectedBindings, workerPid, ++probe,
                                              lockedIdentity, initialSid,
                                              &identityMissDistance, &roundBest);
             };

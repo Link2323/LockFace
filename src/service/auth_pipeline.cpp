@@ -3,6 +3,7 @@
 #include "auth_frame_stream.h"
 
 #include "../common/logger.h"
+#include "../vision/camera_motion.h"
 #include "../vision/face_align.h"
 #include "../vision/face_gain_tune.h"
 
@@ -14,6 +15,11 @@
 #include <utility>
 
 namespace facelogin {
+
+static double ElapsedMs(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+}
 
 // Pacing between discarded auth frames (no face, bad grab, retry). This is
 // the legacy 30 ms grab-loop pace and counts against the shared 5 s auth
@@ -143,8 +149,16 @@ AuthPipelineResult AuthPipeline::Run() {
                 state.timing.WindowExpired(std::chrono::steady_clock::now());
         });
 
+        const auto loopStart = std::chrono::steady_clock::now();
         const AuthLoopStop stop = RunLivenessLoop(state, frames, prepared, sensorKnobs,
                                                   interrupted);
+        FACELOGIN_INFO(L"Auth loop ms: wall=%.1f captureAndPace=%.1f detect=%.1f "
+                       L"embedding=%.1f verify=%.1f pad=%.1f counted=%d/%d "
+                       L"stale=%d noFace=%d embeddingMiss=%d bindingRetry=%d",
+                       ElapsedMs(loopStart), frames.WaitMs(), frames.DetectMs(),
+                       state.embeddingMs, state.verifyMs, state.padMs, state.totalChecked,
+                       AntiSpoofCheckCount(m_config.unlockFrames), frames.StaleFrames(),
+                       state.noFace, state.embeddingMisses, state.bindingRetries);
         if (stop == AuthLoopStop::ClientDisconnected) result.outcome = AuthOutcome::Cancelled;
         if (stop == AuthLoopStop::Interrupted || stop == AuthLoopStop::ClientDisconnected) {
             PersistFailedRoundTuneProgress(prepared);
@@ -218,6 +232,7 @@ AuthLoopStop AuthPipeline::RunLivenessLoop(AuthLoopState& state,
             }
         }
         if (!cur.det) {
+            ++state.noFace;
             std::this_thread::sleep_for(kDiscardRetryPace);
             continue;
         }
@@ -255,8 +270,11 @@ AuthLoopStop AuthPipeline::RunLivenessLoop(AuthLoopState& state,
                               state.totalChecked == totalChecks - 1;
         const bool isConsensusFrame = state.totalChecked == 2;
 
-        auto scoreFuture = std::async(std::launch::async, [&cur, &faceRect, this] {
-            return m_antiSpoof.Predict(cur.frame, faceRect);
+        auto scoreFuture = std::async(std::launch::async, [&cur, &faceRect, &state, this] {
+            const auto start = std::chrono::steady_clock::now();
+            const auto score = m_antiSpoof.Predict(cur.frame, faceRect);
+            state.padMs += ElapsedMs(start);
+            return score;
         });
 
         if (isAnchor || isConsensusFrame) {
@@ -394,27 +412,46 @@ PreCountCorrection AuthPipeline::CorrectExposureBeforeFirstCount(
 // async task captures the frame by reference and the caller destroys it on
 // the next iteration.
 BindingDisposition AuthPipeline::AttemptBinding(AuthLoopState& state,
-                                                const AuthFrame& cur,
+                                                AuthFrame& cur,
                                                 const FaceRect& faceRect,
                                                 std::future<float>& scoreFuture) {
-    float preNorm = 0.0f;
-    auto embedding = m_recognizer.ComputeEmbedding(cur.frame, cur.det->kps,
-                                                   &preNorm);
+    float preNorm = cur.preNorm;
+    auto embedding = std::move(cur.embedding);
     if (embedding.empty()) {
+        const auto start = std::chrono::steady_clock::now();
+        embedding = m_recognizer.ComputeEmbedding(cur.frame, cur.det->kps, &preNorm);
+        state.embeddingMs += ElapsedMs(start);
+    }
+    if (embedding.empty()) {
+        ++state.embeddingMisses;
         scoreFuture.get();
         std::this_thread::sleep_for(kDiscardRetryPace);
         return BindingDisposition::Discard;
     }
 
+    const float yaw = EstimateYawDeg(cur.det->kps);
+    const float pitch = EstimatePitchDeg(cur.det->kps);
+    const auto verifyStart = std::chrono::steady_clock::now();
     const BindingDecision decision =
-        m_callbacks.verifyBinding(embedding, state.bindingCount, preNorm,
-                                  EstimateYawDeg(cur.det->kps),
-                                  EstimatePitchDeg(cur.det->kps));
+        m_callbacks.verifyBinding(embedding, state.bindingCount, preNorm, yaw, pitch);
+    state.verifyMs += ElapsedMs(verifyStart);
+    // Only submitted probes advance the ordinal. Empty embeddings never cross IPC.
+    const unsigned int probe = state.bindingCount + state.bindingRetries + 1;
+    const auto verdict = decision.kind == BindingDecisionKind::Accept ? L"accept" :
+                         decision.kind == BindingDecisionKind::Retry ? L"retry" : L"reject";
+    const float luma = FaceRegionLuma(cur.frame, faceRect);
+    FACELOGIN_INFO(L"Match diagnostic: pid=%lu probe=%u binding=%u verdict=%s "
+                   L"seq=%llu width=%ld luma=%.1f yawDeg=%.1f pitchDeg=%.1f sharpness=%.4f",
+                   GetCurrentProcessId(), probe, state.bindingCount + 1, verdict,
+                   cur.seq, faceRect.width(), luma, yaw, pitch,
+                   RegionSharpness(cur.frame, faceRect.left(), faceRect.top(),
+                                   faceRect.right(), faceRect.bottom()));
     if (decision.kind == BindingDecisionKind::Retry) {
+        ++state.bindingRetries;
         scoreFuture.get();
         if (!state.haveRetryConditions) {
             state.retryFaceWidth = faceRect.width();
-            state.retryFaceLuma = FaceRegionLuma(cur.frame, faceRect);
+            state.retryFaceLuma = luma;
             state.haveRetryConditions = true;
         }
         state.sawUnknownFace = true;
@@ -425,7 +462,7 @@ BindingDisposition AuthPipeline::AttemptBinding(AuthLoopState& state,
                            state.bindingCount,
                            BindingCountRequired(m_config.unlockFrames),
                            state.totalChecked, faceRect.width(),
-                           FaceRegionLuma(cur.frame, faceRect));
+                           luma);
             return BindingDisposition::RetryTimedOut;
         }
         std::this_thread::sleep_for(kDiscardRetryPace);
@@ -441,7 +478,7 @@ BindingDisposition AuthPipeline::AttemptBinding(AuthLoopState& state,
     state.timing.OnIdentityAccepted();
     ++state.bindingCount;
     state.boundFaceWidth = faceRect.width();
-    state.boundFaceLuma = FaceRegionLuma(cur.frame, faceRect);
+    state.boundFaceLuma = luma;
     return BindingDisposition::Bound;
 }
 

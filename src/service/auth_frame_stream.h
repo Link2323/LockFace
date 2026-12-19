@@ -18,8 +18,14 @@ public:
     // state ownership. The stop predicate is rechecked during stale-frame waits.
     bool Grab(AuthFrame& out);
     void AdvanceAnchor(const AuthFrame& frame);
+    double WaitMs() const { return m_waitMs; }
+    double DetectMs() const { return m_detectMs; }
+    int StaleFrames() const { return m_staleFrames; }
 
 private:
+    double m_waitMs = 0;
+    double m_detectMs = 0;
+    int m_staleFrames = 0;
     OnnxDetector& m_detector;
     int m_rotation;
     GrabFrame m_grabFrame;

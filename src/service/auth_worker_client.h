@@ -50,6 +50,7 @@ public:
     void Stop();
     bool IsReady() const;
     bool IsAlive() const;
+    DWORD ProcessId() const { return m_process ? GetProcessId(m_process) : 0; }
 
 private:
     bool Spawn(std::wstring& errorMessage);

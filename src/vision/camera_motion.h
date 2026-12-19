@@ -35,4 +35,18 @@ struct CameraMotion {
     }
     double Quality() const { return frames ? sharpness/frames : 0; }
 };
+
+// Keep a one-pixel border for the gradient samples. A small or clipped
+// region without a full grid is unavailable, not a perfectly flat image.
+inline double RegionSharpness(const FrameImage& frame, long left, long top,
+                              long right, long bottom) {
+    left = std::max(1L, left);
+    top = std::max(1L, top);
+    right = std::min(frame.nc() - 2, right);
+    bottom = std::min(frame.nr() - 2, bottom);
+    if (right < left || bottom < top) return -1.0;
+    CameraMotion sample;
+    sample.Add(frame, left, top, right - left + 1, bottom - top + 1);
+    return sample.frames ? sample.Quality() : -1.0;
+}
 } // namespace facelogin
