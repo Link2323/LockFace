@@ -7,6 +7,7 @@
 <style>@ENROLLMENT_CSS@</style>
 </head>
 <body class="__WINDOW_CHROME_CLASS__">
+<div class="titlebar-drag" aria-hidden="true"></div>
 <div class="window-controls" role="group" aria-label="窗口控制" data-i18n-aria-label="window_controls">
   <button type="button" class="window-button" aria-label="最小化" data-i18n-aria-label="minimize" title="最小化" data-i18n-title="minimize" onclick="minimizeWindow()">
     <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10"/></svg>

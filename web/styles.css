@@ -69,6 +69,15 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;line-height:i
 
 /* ========== Integrated window chrome ========== */
 /* Only enabled after the native host confirms WebView2 drag-region support. */
+/* The drag region is a separate layer ending before the appearance button
+   (40px at right:92px) and the two 46px caption buttons. WebView2 gives an
+   app-region: drag rectangle its own transparent child window, which sits
+   above page content; overlapping the caption buttons would let that window
+   take the pointer and stop their hover highlight from updating.
+   The 71px height matches .header: 13px + 28px title + 20px subtitle + 10px. */
+.titlebar-drag{display:none}
+.custom-frame .titlebar-drag{display:block;position:fixed;top:0;left:0;right:132px;
+  height:71px;z-index:20;-webkit-app-region:drag;app-region:drag}
 .window-controls{display:none}
 .custom-frame .window-controls{position:fixed;top:0;right:0;z-index:250;
   display:flex;-webkit-app-region:no-drag;app-region:no-drag}
@@ -81,7 +90,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;line-height:i
 .window-button:hover{background:var(--caption-hover)}
 .window-button.window-close:hover{background:#c42b1c;color:#fff}
 .window-button:focus-visible{outline:2px solid var(--muted);outline-offset:-3px}
-.custom-frame .header{-webkit-app-region:drag;app-region:drag;padding-right:136px}
+.custom-frame .header{padding-right:136px}
 
 /* ========== Appearance menu (title-bar gear) ========== */
 /* Sits left of the min/close pair on the same caption strip; hidden with the

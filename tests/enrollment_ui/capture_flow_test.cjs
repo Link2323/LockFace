@@ -1350,6 +1350,23 @@ test('auto exposure option is marked experimental while camera mode is selected 
   assert.match(optIn[0], /data-i18n="experimental"/);
 });
 
+test('titlebar drag layer stays clear of the window controls', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../../web/index.html.in'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../../web/styles.css'), 'utf8');
+  assert.match(html, /<div class="titlebar-drag" aria-hidden="true"><\/div>/);
+  const drag = css.match(/\.custom-frame \.titlebar-drag\{([^}]*)\}/);
+  assert.ok(drag, 'titlebar drag layer rule exists');
+  assert.match(drag[1], /-webkit-app-region:drag/);
+  assert.match(drag[1], /app-region:drag/);
+  // The appearance button occupies 40px from right:92px and the caption
+  // buttons occupy the remaining 92px. The drag layer must stop before them
+  // or WebView2's transparent drag child intercepts their hover.
+  assert.match(drag[1], /right:132px/);
+  const header = css.match(/\.custom-frame \.header\{([^}]*)\}/);
+  assert.ok(header, 'custom-frame header rule exists');
+  assert.doesNotMatch(header[1], /app-region/, 'header must not create its own drag region');
+});
+
 test('saving settings round-trips non-UI config keys through the loaded snapshot', () => {
   const p = page();
   p.app.settings.load();
