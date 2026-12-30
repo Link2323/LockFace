@@ -1318,22 +1318,36 @@ test('showScreen swaps flow screens directly and keeps the tab tracker on cam', 
   assert.equal(p.app.nav.tab(), 'cam');
 });
 
-test('exposure opt-out loads, saves and resets to the legacy default', () => {
+test('exposure defaults to camera settings and opts in, saves and resets', () => {
   const p = page();
   p.app.settings.load();
   const lockface = p.element('cfg-exposure-lockface');
   const camera = p.element('cfg-exposure-camera');
+  assert.deepEqual([lockface.checked, camera.checked], [false, true]);
+  p.state.config.exposure_control = true;
+  p.app.settings.load();
   assert.deepEqual([lockface.checked, camera.checked], [true, false]);
   p.state.config.exposure_control = false;
   p.app.settings.load();
   assert.deepEqual([lockface.checked, camera.checked], [false, true]);
   p.app.settings.resetDefaults();
-  assert.deepEqual([lockface.checked, camera.checked], [true, false]);
-  lockface.checked = false;
-  camera.checked = true;
+  assert.deepEqual([lockface.checked, camera.checked], [false, true]);
+  lockface.checked = true;
+  camera.checked = false;
   p.app.settings.save();
-  [...p.timeouts.values()].forEach(fn => fn());
-  assert.equal(JSON.parse(p.calls.setConfig[0]).exposure_control, false);
+  runDeferred(p);
+  assert.equal(JSON.parse(p.calls.setConfig[0]).exposure_control, true);
+});
+
+test('auto exposure option is marked experimental while camera mode is selected by default', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../../web/index.html.in'), 'utf8');
+  const group = html.match(/<div class="seg seg-pair" role="radiogroup"[\s\S]*?<span class="seg-thumb">/);
+  assert.ok(group, 'exposure mode selector exists');
+  assert.doesNotMatch(group[0], /id="cfg-exposure-lockface"[^>]*\bchecked\b/);
+  assert.match(group[0], /id="cfg-exposure-camera"[^>]*\bchecked\b/);
+  const optIn = group[0].match(/<label for="cfg-exposure-lockface">[\s\S]*?<\/label>/);
+  assert.ok(optIn, 'LockFace exposure label exists');
+  assert.match(optIn[0], /data-i18n="experimental"/);
 });
 
 test('saving settings round-trips non-UI config keys through the loaded snapshot', () => {

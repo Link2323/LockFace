@@ -47,7 +47,7 @@ Credential Provider 和注册程序直接读取 `DataPath`，空值也回退到 
 - `Driver exposure` 的 `firstFrame` 从预热开始计到首次取帧成功，单位为毫秒。对照 `Exposure warmup` 可区分首帧等待和后续稳定时间。`reused` 和 `embeddingReady` 分别表示复用前一帧和已有该帧特征。
 - `Auth loop ms` 的 `wall` 是预热后认证循环总耗时。`captureAndPace` 含取帧和 60 ms 间隔等待，`detect` 含旋转和检测，`embedding` 仅计循环内特征提取，`verify` 含父服务往返，`pad` 为活体推理。各项按轮累计，存在并行，不能相加。`counted` 为已计帧数与计划帧数，`stale`、`noFace`、`embeddingMiss`、`bindingRetry` 分别统计循环内旧帧拦截、未检出人脸、特征提取失败和身份重试次数。
 
-`exposure_control` 默认开启。标定只在注册端执行，锁屏只使用已验证的能力。预览和认证按设备路径、驱动、实际采集宽高、子类型、帧间隔和算法版本计算键。`data/camera-<SHA256>.profile` 存能力和偏差，`.state` 存日常曝光进度。键不明时禁用持久化；旧版、损坏或不匹配的记录不重放。详见[注册标定](windows-clients.md#预览与标定)。
+`exposure_control` 默认关闭，相机保持自身曝光设置。用户开启这一实验性选项后才在注册端执行标定，锁屏只使用已验证的能力。预览和认证按设备路径、驱动、实际采集宽高、子类型、帧间隔和算法版本计算键。`data/camera-<SHA256>.profile` 存能力和偏差，`.state` 存日常曝光进度。键不明时禁用持久化；旧版、损坏或不匹配的记录不重放。详见[注册标定](windows-clients.md#预览与标定)。
 
 启动时不重放缓存。检出人脸且亮度低于 180 时先识别，即使低于 25 也一样。首帧特征提取失败或身份可重试，且下一帧亮度仍在 50～120 之外时才补救。人脸亮度达到 180，或极暗、过曝且无脸时可直接补救。
 

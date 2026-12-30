@@ -160,7 +160,7 @@ AppConfig ConfigFromJson(const std::string& json) {
                        cfg.anti_spoof_threshold);
         cfg.anti_spoof_threshold = 0.28f;
     }
-    cfg.exposure_control = jsonGetString(json, "exposure_control") != "false";
+    cfg.exposure_control = jsonGetString(json, "exposure_control") == "true";
     int rotation = jsonGetInt(json, "camera_rotation", 0);
     // Only accept 0/90/180/270; anything else silently does nothing in
     // RotateFrame, so fall back to 0 and log it — a configured-but-ignored

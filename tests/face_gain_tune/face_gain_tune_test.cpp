@@ -501,6 +501,22 @@ void TestCalibrationSession() {
     }
 }
 
+void TestCalibrationStartsInAutoExposure() {
+    using namespace std::chrono_literals;
+    using Clock = CameraCalibration::Clock;
+    CalibrationSensor sensor;
+    sensor.lights = false;
+    auto now = Clock::time_point{} + 1s;
+    CameraCalibration run(sensor,now+10s,[&] { return now; });
+    FrameImage frame(100,100);
+    for (size_t i=0; i<frame.size(); ++i) frame[i]=RgbPixel(62,62,62);
+    OnnxDetector::Detection face{10,10,89,89};
+    now += 50ms;
+    run.Feed(frame,&face);
+    Check(!run.done && run.stage == 0 && !sensor.manual && sensor.writes == 1,
+          "capability probing starts only after enabling camera auto exposure");
+}
+
 void TestCameraProfiles() {
     Check(ClassifyResponse(129,92,126,-1)==Response::Effective, "USB exposure curve");
     Check(ClassifyResponse(125,125,124,-1)==Response::Ineffective, "USB inert gain");
@@ -1530,6 +1546,7 @@ int main(int argc, char** argv) {
     TestIndependentAutoGain();
     TestMultipleStrategies();
     TestCalibrationSession();
+    TestCalibrationStartsInAutoExposure();
     TestCameraProfiles();
     TestResponseGate();
     TestBrightFineCorrectionAvoidsExposureRoundTrip();

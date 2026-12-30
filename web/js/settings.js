@@ -110,7 +110,7 @@ function createSettingsModule(deps) {
       // parser starts from defaults, so saving only the UI-managed keys would
       // silently reset non-UI fields (learning gates, alpha, interval, ...).
       document.getElementById('cfg-rotation').value = String(cfg.camera_rotation || 0);
-      setExposureMode(cfg.exposure_control !== false);
+      setExposureMode(cfg.exposure_control === true);
       document.getElementById('cfg-learning').checked = cfg.ema_learning === true;
       // Unlock tier {5,3,2}; anything unexpected displays as the standard 3.
       var unlockFrames = Number(cfg.unlock_frames || 3);
@@ -198,7 +198,7 @@ function createSettingsModule(deps) {
   function onResetDefaults() {
     if (saving) return;
     document.getElementById('cfg-rotation').value = '0';
-    setExposureMode(true);
+    setExposureMode(false);
     var camSel = document.getElementById('cfg-camera');
     if (camSel.querySelector('option[value=""]')) camSel.value = '';
     curTierIdx = 1;

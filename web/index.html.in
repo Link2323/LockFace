@@ -257,9 +257,12 @@
           <span class="field-title" id="exposure-title" data-i18n="exposure_control">摄像头曝光与增益</span>
         </div>
         <div class="seg seg-pair" role="radiogroup" aria-labelledby="exposure-title">
-          <input type="radio" name="exposure-mode" id="cfg-exposure-lockface" checked>
-          <label for="cfg-exposure-lockface" data-i18n="exposure_lockface">LockFace 自动调节</label>
-          <input type="radio" name="exposure-mode" id="cfg-exposure-camera">
+          <input type="radio" name="exposure-mode" id="cfg-exposure-lockface">
+          <label for="cfg-exposure-lockface">
+            <span data-i18n="exposure_lockface">LockFace 自动调节</span>
+            <span class="badge" data-i18n="experimental">实验性</span>
+          </label>
+          <input type="radio" name="exposure-mode" id="cfg-exposure-camera" checked>
           <label for="cfg-exposure-camera" data-i18n="exposure_camera">沿用摄像头设置</label>
           <span class="seg-thumb"></span>
         </div>

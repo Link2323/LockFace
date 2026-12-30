@@ -327,7 +327,8 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;line-height:i
   border-radius:8px;padding:3px;user-select:none;-webkit-user-select:none}
 .seg input{position:absolute;opacity:0;width:0;height:0;padding:0;border:0}
 .seg-pair{--segments:2}
-.seg label{flex:1;position:relative;z-index:1;text-align:center;font-size:13px;
+.seg label{flex:1;position:relative;z-index:1;display:flex;align-items:center;
+  justify-content:center;gap:4px;text-align:center;font-size:13px;
   padding:5px 0;color:var(--muted);cursor:pointer;transition:color .15s}
 .seg input:checked + label{color:var(--surface);font-weight:600}
 .seg input:focus-visible + label{outline:2px solid var(--subtle);outline-offset:-2px}
