@@ -17,8 +17,12 @@ public:
     void Apply(FrameImage& display) const {
         if (!Active()) return;
         std::array<uint8_t,256> lut{};
-        for (int i = 0; i < 256; ++i)
-            lut[i] = static_cast<uint8_t>(i >= 200 ? i : std::lround(200 * std::pow(i/200.f,gamma)));
+        // Gamma alone can turn a near-black level of 4 into 34 on a dark
+        // face. Limit gain to 3x so noise stays dark while 23 still reaches 69.
+        for (int i = 0; i < 256; ++i) {
+            const long lifted = i >= 200 ? i : std::lround(200 * std::pow(i/200.f,gamma));
+            lut[i] = static_cast<uint8_t>(std::min(3L * i, lifted));
+        }
         auto* data = display.raw();
         for (size_t i = 0; i < display.size()*3; ++i) data[i] = lut[data[i]];
     }

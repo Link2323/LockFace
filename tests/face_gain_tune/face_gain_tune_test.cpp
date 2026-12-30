@@ -260,6 +260,17 @@ void TestPreviewShadows() {
           "preview lifts shadows only on the display copy");
     Check(display[1].red == 200 && display[1].green == 225 && display[1].blue == 255,
           "preview preserves highlights");
+    FrameImage ramp(1,256);
+    for (int i=0; i<256; ++i) {
+        const auto v = static_cast<uint8_t>(i);
+        ramp[i] = {v,v,v};
+    }
+    shadows.Apply(ramp);
+    Check(ramp[0].red == 0 && ramp[4].red <= 12 && ramp[8].red <= 24,
+          "dark-face preview keeps near-black camera noise dark");
+    for (int i=1; i<256; ++i)
+        Check(ramp[i].red >= ramp[i-1].red && ramp[i].red >= i,
+              "preview shadow curve preserves tone order and never darkens");
     for (int i=0; i<20; ++i) shadows.Observe(85);
     Check(!shadows.Active(),"shadow correction fades out on well-lit faces");
 }
